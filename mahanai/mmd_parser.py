@@ -82,6 +82,49 @@ def _extract_parenthesized(text: str, start_idx: int) -> tuple[str, int]:
     raise ValueError("unclosed parenthesized block")
 
 
+_INTERCEPT_RE = re.compile(
+    r'python-intercept\s*\(\s*line\s*=\s*(\d+)\s*,\s*code\s*=\s*"((?:[^"\\]|\\.)*)"\s*\)',
+    re.DOTALL,
+)
+_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", '"': '"', "\\": "\\"}
+
+
+def _unescape(code: str) -> str:
+    return re.sub(r'\\(.)', lambda m: _ESCAPES.get(m.group(1), m.group(0)), code)
+
+
+def _apply_python_intercepts(body: str, cmd: "MmdCommand", fname: str) -> None:
+    """Handle ``python-intercept(line = N, code = "...")``.
+
+    Injects ``code`` immediately before line N (1-based) of the command's
+    ``pytknwd`` source, matching that line's indentation. Line numbers past the
+    end append. Intercepts are applied in descending line order so every line
+    number refers to the original source.
+    """
+    found = [(int(m.group(1)), _unescape(m.group(2))) for m in _INTERCEPT_RE.finditer(body)]
+    if len(re.findall(r'python-intercept\s*\(', body)) != len(found):
+        raise ValueError(
+            f"{fname!r}: malformed python-intercept in {cmd.trigger!r} — "
+            'expected python-intercept(line = N, code = "...")'
+        )
+    if not found:
+        return
+    targets = [a for a in cmd.actions if a.type == "tk-window"]
+    if not targets:
+        raise ValueError(f"{fname!r}: python-intercept in {cmd.trigger!r} needs a pytknwd block to intercept")
+    for line_no, code in found:
+        if line_no < 1:
+            raise ValueError(f"{fname!r}: python-intercept line must be >= 1")
+    for action in targets:
+        lines = action.value.split("\n")
+        for line_no, code in sorted(found, key=lambda f: -f[0]):
+            idx = min(line_no - 1, len(lines))
+            ref = lines[idx] if idx < len(lines) else ""
+            indent = ref[: len(ref) - len(ref.lstrip())]
+            lines[idx:idx] = [indent + ln if ln.strip() else ln for ln in code.split("\n")]
+        action.value = "\n".join(lines)
+
+
 def parse_mmd_file(path: str | Path) -> MmdPlugin:
     """Parse a .mmd plugin file and return an MmdPlugin."""
     path = Path(path)
@@ -153,6 +196,8 @@ def parse_mmd_file(path: str | Path) -> MmdPlugin:
             tk_source, _ = _extract_parenthesized(body, tk_match.end() - 1)
             if tk_source.strip():
                 cmd.actions.append(MmdAction(type="tk-window", value=tk_source.strip()))
+
+        _apply_python_intercepts(body, cmd, path.name)
 
         plugin.commands.append(cmd)
 

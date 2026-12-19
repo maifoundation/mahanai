@@ -272,3 +272,9 @@ Keys are stored in `~/.config/mahanai/config.json` (Linux/macOS) or `%APPDATA%\M
 ## License
 
 MIT © The MahanAI Foundation
+
+## V10.0.0 — Endgame
+
+- `/google-ecosystem` — Google sign-in (OAuth PKCE), multi-account switch, credential check, sign-out. Credentials stay local (`google_credentials.json`, mode 0600). Needs a Google OAuth *Desktop* client (`MAHANAI_GOOGLE_CLIENT_ID` / `MAHANAI_GOOGLE_CLIENT_SECRET`, or enter it in the menu).
+- Native Antigravity bridge — `pip install mahanai[agy]`, then `mahanai-agy-bridge` (`AGY_HOST`/`AGY_PORT`, default `0.0.0.0:3232`). Endpoints: `/health`, `/v1/models`, `/v1/chat`, `/v1/tool-result` (native JSON; OpenAI layer removed).
+- MMD `python-intercept(line = N, code = "...")` — inside a command with a `pytknwd` block, injects `code` before line N (indentation matched).

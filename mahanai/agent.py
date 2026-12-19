@@ -711,6 +711,7 @@ _ALL_COMMANDS: list[tuple[str, str]] = [
     ("/api-key-nvidia",   "Save/clear NVIDIA direct API key"),
     ("/codex-login",      "Sign in to OpenAI (Codex Direct)"),
     ("/codex-logout",     "Remove OpenAI credentials"),
+    ("/google-ecosystem", "Google sign-in & account management"),
     ("/models",           "Interactive model selector (↑↓ arrows)"),
     ("/set-def-model",    "Set the model used by future sessions"),
     ("/mode",             "Quick-switch mode: claude, default"),
@@ -3030,6 +3031,11 @@ def main() -> None:
                 continue
             if cmd == "/codex-login":
                 _codex_pkce_login()
+                continue
+            if cmd == "/google-ecosystem":
+                from .google_auth import menu as _google_menu
+                _google_menu()
+                print()
                 continue
             if cmd == "/codex-logout":
                 clear_codex_token()

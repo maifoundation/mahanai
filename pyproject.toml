@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mahanai"
-version = "9.0.1"
+version = "10.0.0"
 description = "MahanAI: terminal AI agent for NVIDIA NIM, Claude, Codex, tools, streaming, /api-key, safety prompts."
 readme = "README.md"
 
@@ -31,7 +31,11 @@ dependencies = [
   "rich>=13.0.0",
 ]
 
+[project.optional-dependencies]
+agy = ["fastapi>=0.110", "uvicorn>=0.29"]
+
 [project.scripts]
+mahanai-agy-bridge = "mahanai.agy_bridge:main"
 mahanai = "mahanai.agent:main"
 mahanai-signer = "mahanai.cli_signer:main"
 
