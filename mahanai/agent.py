@@ -1702,7 +1702,7 @@ def _codex_indirect_backend_model(model_name: str) -> str:
 
 def _run_codex_cli(prompt: str, model: str | None = None, *, stdout: Any = sys.stdout, stderr: Any = sys.stderr) -> str:
     """Run Codex CLI as a subprocess (indirect fallback when no local token found)."""
-    cmd = ["codex", "-q", prompt]
+    cmd = ["codex", "exec", prompt]
     if model:
         cmd += ["--model", model]
     parts: list[str] = []
