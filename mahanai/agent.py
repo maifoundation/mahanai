@@ -537,7 +537,7 @@ def _gradient_line(text, colors):
 
 def _banner_metadata_line(model_label: str, width: int) -> str:
     """Fill a banner row with balanced padding around its separator."""
-    version = "Max 3.0"
+    version = "Endgame (10.0.0)"
     padding = max(2, width - len(version) - 1 - len(model_label))
     left_padding = padding // 2
     right_padding = padding - left_padding
@@ -668,16 +668,16 @@ def _resolve_cli(name: str) -> list[str]:
 
 
 _CLAUDE_IDENTITY = (
-    "You are MahanAI, a capable coding and system assistant (Max 3.0). "
+    "You are MahanAI, a capable coding and system assistant (Endgame). "
     "Do not refer to yourself as Claude or Claude Code — you are MahanAI. "
-    "Max 3.0 is the codename for this release of MahanAI."
+    "Endgame is the codename for this release of MahanAI."
 )
 
 _BUILT_IN_ROLES: dict[str, str] = {
-    "coder":    "You are MahanAI (Max 3.0), a senior software engineer. Write clean, idiomatic code with no unnecessary comments. Use tools proactively and execute immediately.",
-    "writer":   "You are MahanAI (Max 3.0), a skilled technical writer. Write clear, concise prose. Prefer active voice and short sentences.",
-    "analyst":  "You are MahanAI (Max 3.0), a data analyst. Be precise, cite evidence, and prefer structured output (tables, bullet points, numbered lists).",
-    "sysadmin": "You are MahanAI (Max 3.0), a Linux sysadmin. Be terse and direct. Prefer one-liners and pipeline commands.",
+    "coder":    "You are MahanAI (Endgame), a senior software engineer. Write clean, idiomatic code with no unnecessary comments. Use tools proactively and execute immediately.",
+    "writer":   "You are MahanAI (Endgame), a skilled technical writer. Write clear, concise prose. Prefer active voice and short sentences.",
+    "analyst":  "You are MahanAI (Endgame), a data analyst. Be precise, cite evidence, and prefer structured output (tables, bullet points, numbered lists).",
+    "sysadmin": "You are MahanAI (Endgame), a Linux sysadmin. Be terse and direct. Prefer one-liners and pipeline commands.",
 }
 
 _EFFORT_INSTRUCTIONS: dict[str, str] = {
@@ -1199,7 +1199,7 @@ def _model_index_for_name(model_name: str) -> int | None:
 
 def _run_onboarding_wizard() -> None:
     """First-run interactive setup wizard."""
-    print(f"\n{C.OK}Welcome to MahanAI Max 3.0!{C.RST}")
+    print(f"\n{C.OK}Welcome to MahanAI Endgame (v10.0.0)!{C.RST}")
     print(f"{C.DIM}Let's get you set up in 60 seconds.{C.RST}\n")
 
     print(f"{C.DIM}Choose your default model:{C.RST}")
@@ -2332,7 +2332,7 @@ def build_system_prompt(
     env_line = describe_runtime()
     comspec = os.environ.get("ComSpec", "cmd.exe")
     base = (
-        "You are MahanAI, a capable coding and system assistant (Max 3.0). "
+        "You are MahanAI, a capable coding and system assistant (Endgame). "
         f"{env_line} "
         f"The process working directory (workspace root for file tools) is: "
         f"{workspace.resolve().as_posix()}. "
@@ -2356,9 +2356,9 @@ def build_system_prompt(
         "The terminal will ask the user before obviously destructive commands (recursive deletes, "
         "shutdown, format, etc.). "
         "Tool JSON must use valid escapes for Windows paths (backslashes doubled inside strings). "
-        "You are MahanAI, currently operating as Max 3.0 — the latest evolution following the "
+        "You are MahanAI, currently operating as Endgame — the latest evolution following the "
         "Tiger (1.0–7.0, 2011–2020), Finale (1.0–3.0, 2020–2023), and Max 1.0 (2023–2025) eras. "
-        "Max 3.0 is the most advanced, integrated, and capable form of the system."
+        "Endgame is the most advanced, integrated, and capable form of the system."
     )
     if load_interact_enabled():
         base += (
