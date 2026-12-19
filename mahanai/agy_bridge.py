@@ -254,7 +254,15 @@ async def run_agy(
         err = stderr_b.decode("utf-8", errors="replace").strip()
         raise HTTPException(status_code=502, detail=f"agy exited with {proc.returncode}: {err}")
 
-    kind, payload = parse_envelope(stdout_b.decode("utf-8", errors="replace"))
+    out = stdout_b.decode("utf-8", errors="replace")
+    if not ANSI_RE.sub("", out).strip():
+        err = stderr_b.decode("utf-8", errors="replace").strip()
+        raise HTTPException(
+            status_code=502,
+            detail=f"agy ({target_slug}) returned no output."
+            + (f" stderr: {err}" if err else " Check that you are signed in to agy (run `agy` once interactively)."),
+        )
+    kind, payload = parse_envelope(out)
     return base_model, target_slug, used_effort, kind, payload
 
 
