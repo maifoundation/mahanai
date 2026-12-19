@@ -1724,6 +1724,61 @@ def _run_codex_cli(prompt: str, model: str | None = None, *, stdout: Any = sys.s
     return "".join(parts)
 
 
+
+def _run_codex_with_tools(
+    prompt: str,
+    model: str | None,
+    workspace: Path,
+    *,
+    max_steps: int = 12,
+    stdout: Any = sys.stdout,
+    stderr: Any = sys.stderr,
+) -> str:
+    """Run Codex CLI with MahanAI's client-side tools (Gmail, files, etc.)."""
+    import io as _io
+    from .agy_bridge import TOOL_PROTOCOL, parse_envelope, render_tools
+
+    tools = [
+        {
+            "name": t["function"]["name"],
+            "description": t["function"].get("description", ""),
+            "parameters": t["function"].get("parameters", {}),
+        }
+        for t in get_tools()
+    ]
+    tool_block = render_tools(tools)
+    lockdown = (
+        "You have NO built-in tools or external integrations. Do not use Codex's own tools or "
+        "request external connections. You can only act by replying with a tool_call for one of "
+        "the CLIENT TOOLS listed below (executed by MahanAI), or by replying with a message."
+    )
+    turns = [f"USER: {prompt}"]
+    for _ in range(max_steps):
+        full_prompt = "\n\n".join([lockdown, tool_block, TOOL_PROTOCOL, *turns])
+        buf = _io.StringIO()
+        raw = _run_codex_cli(full_prompt, model=model, stdout=buf, stderr=stderr)
+        kind, payload = parse_envelope(raw)
+        if kind != "tool_call":
+            text = payload.get("content") or raw
+            print(text, end="", flush=True, file=stdout)
+            return text
+        name, args = payload["tool"], payload.get("args") or {}
+        print(f"\n🔧 {name}", flush=True, file=stdout)
+        known = {t["name"] for t in tools}
+        if name not in known:
+            res = json.dumps({"error": f"unknown tool {name!r}; use only the CLIENT TOOLS"})
+        else:
+            try:
+                res = execute_tool(name, json.dumps(args), workspace)
+            except Exception as e:
+                res = json.dumps({"error": str(e)})
+        turns.append(f"ASSISTANT: {json.dumps({'type': 'tool_call', 'tool': name, 'args': args})}")
+        turns.append(f"TOOL_RESULT ({name}): {res}")
+    msg = "[stopped: too many tool steps]"
+    print(msg, end="", flush=True, file=stdout)
+    return msg
+
+
 def _model_selector(current_idx: int, *, cancel_returns_none: bool = False) -> int | None:
     """Interactive arrow-key model selector. Returns chosen index (unchanged on Esc)."""
 
@@ -1921,7 +1976,7 @@ def _run_api_request(
                 workspace,
                 stdout=output_target,
             )
-        return _run_codex_cli(prompt, model=backend_model, stdout=output_target, stderr=stderr)
+        return _run_codex_with_tools(prompt, backend_model, workspace, stdout=output_target, stderr=stderr)
 
     if mode == "ollama":
         if stream:
@@ -4960,7 +5015,7 @@ def main() -> None:
                     print(f"{C.ERR}Clipboard images require an authenticated multimodal API route.{C.RST}\n")
                     continue
                 print(f"\n{C.BOT}{C.AI_NAME}{C.RST}: ", end="", flush=True)
-                _run_codex_cli(effective_user, model=backend_model)
+                _run_codex_with_tools(effective_user, backend_model, workspace)
                 print("\n")
             continue
 
