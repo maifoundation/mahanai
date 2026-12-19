@@ -537,7 +537,7 @@ def _gradient_line(text, colors):
 
 def _banner_metadata_line(model_label: str, width: int) -> str:
     """Fill a banner row with balanced padding around its separator."""
-    version = "Endgame (10.0.0)"
+    version = "Endgame (10.0.1)"
     padding = max(2, width - len(version) - 1 - len(model_label))
     left_padding = padding // 2
     right_padding = padding - left_padding
@@ -1199,7 +1199,7 @@ def _model_index_for_name(model_name: str) -> int | None:
 
 def _run_onboarding_wizard() -> None:
     """First-run interactive setup wizard."""
-    print(f"\n{C.OK}Welcome to MahanAI Endgame (v10.0.0)!{C.RST}")
+    print(f"\n{C.OK}Welcome to MahanAI Endgame (v10.0.1)!{C.RST}")
     print(f"{C.DIM}Let's get you set up in 60 seconds.{C.RST}\n")
 
     print(f"{C.DIM}Choose your default model:{C.RST}")

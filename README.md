@@ -273,7 +273,7 @@ Keys are stored in `~/.config/mahanai/config.json` (Linux/macOS) or `%APPDATA%\M
 
 MIT © The MahanAI Foundation
 
-## V10.0.0 — Endgame
+## V10.0.1 — Endgame
 
 - `/google-ecosystem` — Google sign-in (OAuth PKCE), multi-account switch, credential check, sign-out. Credentials stay local (`google_credentials.json`, mode 0600). Needs a Google OAuth *Desktop* client (`MAHANAI_GOOGLE_CLIENT_ID` / `MAHANAI_GOOGLE_CLIENT_SECRET`, or enter it in the menu).
 - Native Antigravity support — pick a **Gemini** model in `/models` (needs the `agy` CLI). The bundled bridge starts automatically on 127.0.0.1 only when a Gemini model is used. Standalone: `python -m mahanai.agy_bridge` (`AGY_HOST`/`AGY_PORT`, default `0.0.0.0:3232`).
