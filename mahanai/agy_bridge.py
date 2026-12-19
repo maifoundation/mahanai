@@ -238,10 +238,11 @@ async def run_agy(
         raise HTTPException(status_code=503, detail="agy binary not found in PATH")
 
     base_model, target_slug, used_effort = await resolve_model_slug(model_id, effort)
-    cmd = [agy_path, cli_flag, prompt, "--model", target_slug]
+    cmd = [agy_path, cli_flag, prompt, "--model", target_slug, "--output-format", "json"]
 
     proc = await asyncio.create_subprocess_exec(
-        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=_agy_env()
+        *cmd, stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=_agy_env()
     )
     try:
         stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
@@ -255,6 +256,18 @@ async def run_agy(
         raise HTTPException(status_code=502, detail=f"agy exited with {proc.returncode}: {err}")
 
     out = stdout_b.decode("utf-8", errors="replace")
+    # `--output-format json` wraps the reply: {"status","response","error",...}
+    try:
+        env = json.loads(out)
+        if isinstance(env, dict) and "status" in env:
+            if env.get("status") != "SUCCESS":
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"agy ({target_slug}) {env.get('status')}: {env.get('error') or 'no details'}",
+                )
+            out = str(env.get("response", ""))
+    except json.JSONDecodeError:
+        pass  # older agy: plain text on stdout
     if not ANSI_RE.sub("", out).strip():
         err = stderr_b.decode("utf-8", errors="replace").strip()
         raise HTTPException(
