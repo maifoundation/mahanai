@@ -25,7 +25,7 @@ MahanAI is a terminal AI agent you install with pip. It gives you a powerful cha
 
 On top of that: a **plugin system** (`.mmd` files) with a GitHub-backed store, **custom themes** (`.mai` files), conversation branching, effort levels, plan mode, and 60+ slash commands.
 
-### New in Endgame (v10.0.1)
+### New in Endgame (v10.0.2)
 
 - **Google Ecosystem (`/google-ecosystem`)** — OAuth 2.0 PKCE sign-in, multi-account switching, credential checks, and sign-out stored locally (`google_credentials.json`, mode `0600`). Unlocks 28 built-in tools across Gmail, Calendar, Drive, Docs, Sheets, Slides, Tasks, Contacts, and YouTube (with per-action user approval).
 - **Native Antigravity Support** — Select any **Gemini** model in `/models` (`agy` CLI). The embedded bridge starts lazily on `127.0.0.1` only when a Gemini model is used, with `agy` tools locked down so all tool calls route through MahanAI.
