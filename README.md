@@ -25,14 +25,12 @@ MahanAI is a terminal AI agent you install with pip. It gives you a powerful cha
 
 On top of that: a **plugin system** (`.mmd` files) with a GitHub-backed store, **custom themes** (`.mai` files), conversation branching, effort levels, plan mode, and 60+ slash commands.
 
-### New in Max 3.0
+### New in Endgame (v10.0.1)
 
-- **Modern terminal composer** — a three-line input bar, cyan prompt marker, and a clean model/effort/workspace status line
-- **Clipboard image input** — paste multiple images directly into the prompt; image tokens can be removed with one Backspace
-- **Compact GitHub repository tokens** — pasted repository references render as `◉ owner/repo`, remain atomic while editing, and send the original URL to the model
-- **Persistent default model** — `/set-def-model` opens the model selector and saves the choice for future sessions
-- **Expanded OpenAI models** — GPT-5.5 plus GPT-5.6 Sol, Terra, and Luna in Direct and Indirect modes
-- **Improved Codex login** — successful browser authentication opens the bundled MahanAI confirmation page
+- **Google Ecosystem (`/google-ecosystem`)** — OAuth 2.0 PKCE sign-in, multi-account switching, credential checks, and sign-out stored locally (`google_credentials.json`, mode `0600`). Unlocks 28 built-in tools across Gmail, Calendar, Drive, Docs, Sheets, Slides, Tasks, Contacts, and YouTube (with per-action user approval).
+- **Native Antigravity Support** — Select any **Gemini** model in `/models` (`agy` CLI). The embedded bridge starts lazily on `127.0.0.1` only when a Gemini model is used, with `agy` tools locked down so all tool calls route through MahanAI.
+- **Codex Indirect Tool Routing** — `codex exec` now routes tool calls through MahanAI's client-side tools (including Google/Gmail).
+- **MMD `python-intercept`** — `python-intercept(line = N, code = "...")` injects `code` before line `N` of a command's `pytknwd` block with matching indentation.
 
 ---
 
@@ -272,10 +270,3 @@ Keys are stored in `~/.config/mahanai/config.json` (Linux/macOS) or `%APPDATA%\M
 ## License
 
 MIT © The MahanAI Foundation
-
-## V10.0.1 — Endgame
-
-- **Google Ecosystem (`/google-ecosystem`)** — OAuth 2.0 PKCE sign-in, multi-account switching, credential checks, and sign-out stored locally (`google_credentials.json`, mode `0600`). Unlocks 28 built-in tools across Gmail, Calendar, Drive, Docs, Sheets, Slides, Tasks, Contacts, and YouTube (with per-action user approval).
-- **Native Antigravity Support** — Select any **Gemini** model in `/models` (`agy` CLI). The embedded bridge starts lazily on `127.0.0.1` only when a Gemini model is used, with `agy` tools locked down so all tool calls route through MahanAI.
-- **Codex Indirect Tool Routing** — `codex exec` now routes tool calls through MahanAI's client-side tools (including Google/Gmail).
-- **MMD `python-intercept`** — `python-intercept(line = N, code = "...")` injects `code` before line `N` of a command's `pytknwd` block with matching indentation.
