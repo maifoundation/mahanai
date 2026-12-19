@@ -240,6 +240,9 @@ async def run_agy(
     base_model, target_slug, used_effort = await resolve_model_slug(model_id, effort)
     cmd = [agy_path, cli_flag, prompt, "--model", target_slug, "--output-format", "json"]
 
+    if os.getenv("AGY_SKIP_PERMISSIONS", "").lower() in ("1", "true", "yes"):
+        cmd.append("--dangerously-skip-permissions")  # opt-in only: auto-approves ALL tool calls
+
     proc = await asyncio.create_subprocess_exec(
         *cmd, stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=_agy_env()
@@ -273,7 +276,9 @@ async def run_agy(
         raise HTTPException(
             status_code=502,
             detail=f"agy ({target_slug}) returned no output."
-            + (f" stderr: {err}" if err else " Check that you are signed in to agy (run `agy` once interactively)."),
+            + (f" stderr: {err}\n(To allow specific tools, add permissions.allow rules in "
+               "~/.gemini/antigravity-cli/settings.json, e.g. command(git). To auto-approve everything "
+               "— risky — set AGY_SKIP_PERMISSIONS=1.)" if err else " Check that you are signed in to agy (run `agy` once interactively)."),
         )
     kind, payload = parse_envelope(out)
     return base_model, target_slug, used_effort, kind, payload
