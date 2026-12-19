@@ -1888,8 +1888,8 @@ def _run_api_request(
     messages = [{"role": "user", "content": prompt}]
 
     if mode == "antigravity":
-        from .agy_bridge import chat_sync as _agy_chat
-        _txt = _agy_chat(prompt, selected["name"], None, f"oneshot-{os.getpid()}")
+        from .agy_bridge import chat_with_tools as _agy_chat
+        _txt = _agy_chat(prompt, selected["name"], None, f"oneshot-{os.getpid()}", workspace)
         output_target.write(_txt)
         return _txt
 
@@ -4903,11 +4903,11 @@ def main() -> None:
             if _pending_images:
                 print(f"{C.ERR}Clipboard images are not supported by Antigravity models.{C.RST}\n")
                 continue
-            from .agy_bridge import chat_sync as _agy_chat
+            from .agy_bridge import chat_with_tools as _agy_chat
             _agy_effort = {"very-high": "xhigh"}.get(current_effort, current_effort)
             print(f"\n{C.DIM}Antigravity ({selected['name']}, {_agy_effort})…{C.RST}", flush=True)
             try:
-                reply = _agy_chat(effective_user, selected["name"], _agy_effort, f"mahanai-{os.getpid()}")
+                reply = _agy_chat(effective_user, selected["name"], _agy_effort, f"mahanai-{os.getpid()}", workspace)
             except Exception as e:
                 print(f"{C.ERR}[Antigravity error]{C.RST} {e}\n")
                 continue

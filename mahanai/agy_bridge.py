@@ -47,6 +47,23 @@ SESSIONS: dict[str, list[dict[str, str]]] = {}
 SESSION_LOCKS: dict[str, asyncio.Lock] = {}
 LOCKS_GUARD = asyncio.Lock()
 
+# agy is locked down: every agy tool is denied (Deny beats Allow/Ask), it runs in an empty
+# scratch directory inside agy's sandbox, and only MahanAI tools are reachable (via tool_call).
+DENY_RULES = [f"{a}(*)" for a in (
+    "command", "write_file", "read_file", "edit_file", "list_dir", "list_directory", "search",
+    "grep", "glob", "web_request", "fetch_url", "mcp", "browser", "subagent", "tool",
+)]
+_SCRATCH: dict[str, str] = {}
+
+
+def _scratch_dir() -> str:
+    import tempfile
+
+    if "p" not in _SCRATCH or not os.path.isdir(_SCRATCH["p"]):
+        _SCRATCH["p"] = tempfile.mkdtemp(prefix="mahanai-agy-")
+    return _SCRATCH["p"]
+
+
 TOOL_PROTOCOL = (
     "Respond ONLY with a single valid JSON object (no markdown fences, no extra text):\n"
     '- For a normal reply: {"type": "message", "content": "..."}\n'
@@ -65,6 +82,9 @@ class ChatRequest(BaseModel):
     cli_flag: str = Field(default="-p", description="Non-interactive flag for agy")
     timeout_s: int = 60
     max_history_turns: int = 8
+    tools: list[dict[str, Any]] | None = Field(
+        default=None, description="Client-side tools [{name, description, parameters}] the model may call"
+    )
 
 
 class ChatResponse(BaseModel):
@@ -84,6 +104,9 @@ class ToolResultRequest(BaseModel):
     result: Any
     model: str = DEFAULT_MODEL
     effort: str | None = None
+    system_prompt: str = "You are a concise coding agent."
+    tools: list[dict[str, Any]] | None = None
+    timeout_s: int = 120
 
 
 def normalize_effort(effort: str | None) -> str:
@@ -200,8 +223,27 @@ async def get_session_lock(session_id: str) -> asyncio.Lock:
         return lock
 
 
-def build_prompt(system_prompt: str, history: list[dict[str, str]], message: str) -> str:
-    sections = [f"SYSTEM: {system_prompt}", TOOL_PROTOCOL]
+LOCKDOWN = (
+    "You have NO built-in tools. Do not run commands, read or write files, browse, or use any "
+    "Antigravity/agy tool or MCP server. You can only act by replying with a tool_call for one of "
+    "the CLIENT TOOLS listed below (executed by the host application), or by replying with a message."
+)
+
+
+def render_tools(tools: list[dict[str, Any]] | None) -> str:
+    if not tools:
+        return "CLIENT TOOLS: none. Reply with a message only."
+    lines = ["CLIENT TOOLS (call with the exact name and JSON args):"]
+    for t in tools:
+        lines.append(f"- {t.get('name')}: {t.get('description', '')} | parameters: {json.dumps(t.get('parameters', {}))}")
+    return "\n".join(lines)
+
+
+def build_prompt(
+    system_prompt: str, history: list[dict[str, str]], message: str,
+    tools: list[dict[str, Any]] | None = None,
+) -> str:
+    sections = [f"SYSTEM: {system_prompt}", LOCKDOWN, render_tools(tools), TOOL_PROTOCOL]
     for turn in history:
         sections.append(f"{turn.get('role', 'user').upper()}: {turn.get('content', '')}")
     sections.append(f"USER: {message}")
@@ -240,11 +282,13 @@ async def run_agy(
     base_model, target_slug, used_effort = await resolve_model_slug(model_id, effort)
     cmd = [agy_path, cli_flag, prompt, "--model", target_slug, "--output-format", "json"]
 
-    if os.getenv("AGY_SKIP_PERMISSIONS", "").lower() in ("1", "true", "yes"):
-        cmd.append("--dangerously-skip-permissions")  # opt-in only: auto-approves ALL tool calls
+    cmd += [
+        "--sandbox", "--disable-slash-commands",
+        "--settings", json.dumps({"permissions": {"deny": DENY_RULES}}),
+    ]
 
     proc = await asyncio.create_subprocess_exec(
-        *cmd, stdin=asyncio.subprocess.DEVNULL,
+        *cmd, cwd=_scratch_dir(), stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=_agy_env()
     )
     try:
@@ -276,9 +320,7 @@ async def run_agy(
         raise HTTPException(
             status_code=502,
             detail=f"agy ({target_slug}) returned no output."
-            + (f" stderr: {err}\n(To allow specific tools, add permissions.allow rules in "
-               "~/.gemini/antigravity-cli/settings.json, e.g. command(git). To auto-approve everything "
-               "— risky — set AGY_SKIP_PERMISSIONS=1.)" if err else " Check that you are signed in to agy (run `agy` once interactively)."),
+            + (f" stderr: {err}" if err else " Check that you are signed in to agy (run `agy` once interactively)."),
         )
     kind, payload = parse_envelope(out)
     return base_model, target_slug, used_effort, kind, payload
@@ -342,7 +384,7 @@ async def chat(req: ChatRequest) -> ChatResponse:
     effort = normalize_effort(req.effort)
     async with await get_session_lock(req.session_id):
         history = SESSIONS.setdefault(req.session_id, [])
-        prompt = build_prompt(req.system_prompt, history[-(req.max_history_turns * 2):], req.message)
+        prompt = build_prompt(req.system_prompt, history[-(req.max_history_turns * 2):], req.message, req.tools)
         base_model, slug, used, kind, payload = await run_agy(
             prompt, model_id=req.model, effort=effort, cli_flag=req.cli_flag, timeout_s=req.timeout_s
         )
@@ -358,8 +400,10 @@ async def tool_result(req: ToolResultRequest) -> ChatResponse:
     formatted = f"TOOL_RESULT ({req.tool}): {body}"
     async with await get_session_lock(req.session_id):
         history = SESSIONS.setdefault(req.session_id, [])
-        prompt = build_prompt("You are a concise coding agent.", history[-16:], formatted)
-        base_model, slug, used, kind, payload = await run_agy(prompt, model_id=req.model, effort=effort)
+        prompt = build_prompt(req.system_prompt, history[-16:], formatted, req.tools)
+        base_model, slug, used, kind, payload = await run_agy(
+            prompt, model_id=req.model, effort=effort, timeout_s=req.timeout_s
+        )
         record = payload.get("content") or json.dumps(payload)
         history.extend([{"role": "user", "content": formatted}, {"role": "assistant", "content": record}])
         return _response(req.session_id, base_model, slug, used, kind, payload)
@@ -448,6 +492,55 @@ def chat_sync(message: str, model: str, effort: str | None, session_id: str, tim
     if d["type"] == "tool_call":
         return f"[tool call requested: {d['tool']} {json.dumps(d.get('args') or {})}]"
     return d.get("content") or ""
+
+
+def chat_with_tools(
+    message: str, model: str, effort: str | None, session_id: str, workspace: Any,
+    system_prompt: str = "You are a concise coding agent.", max_steps: int = 12, timeout_s: int = 300,
+) -> str:
+    """Chat where the model's only tools are MahanAI's (executed here, never by agy)."""
+    import httpx
+
+    from .tools import execute_tool, get_tools
+
+    tools = [
+        {"name": t["function"]["name"], "description": t["function"].get("description", ""),
+         "parameters": t["function"].get("parameters", {})}
+        for t in get_tools()
+    ]
+    base = ensure_running()
+
+    def _post(path: str, body: dict) -> dict:
+        try:
+            r = httpx.post(f"{base}{path}", json=body, timeout=timeout_s + 10)
+        except httpx.HTTPError as e:
+            raise RuntimeError(f"Antigravity bridge request failed: {e}") from e
+        if r.status_code != 200:
+            try:
+                detail = r.json().get("detail", r.text)
+            except Exception:
+                detail = r.text
+            raise RuntimeError(f"Antigravity error ({r.status_code}): {detail}")
+        return r.json()
+
+    common = {"model": model, "effort": effort, "session_id": session_id, "tools": tools,
+              "system_prompt": system_prompt, "timeout_s": timeout_s}
+    d = _post("/v1/chat", {**common, "message": message})
+    for _ in range(max_steps):
+        if d["type"] != "tool_call":
+            return d.get("content") or ""
+        name, args = d["tool"], d.get("args") or {}
+        print(f"\n🔧 {name}", flush=True)
+        known = {t["name"] for t in tools}
+        if name not in known:
+            result = json.dumps({"error": f"unknown tool {name!r}; use only the CLIENT TOOLS"})
+        else:
+            try:
+                result = execute_tool(name, json.dumps(args), workspace)
+            except Exception as e:  # tool failure goes back to the model
+                result = json.dumps({"error": str(e)})
+        d = _post("/v1/tool-result", {**common, "tool": name, "result": result})
+    return "[stopped: too many tool steps]"
 
 
 def main() -> None:
