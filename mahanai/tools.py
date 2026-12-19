@@ -458,6 +458,13 @@ def get_tools() -> list[dict[str, Any]]:
     tools = list(TOOLS) + list(CONNECT_TOOLS)
     if load_interact_enabled():
         tools.append(_interact_tool())
+    try:
+        from mahanai import google_tools
+
+        if google_tools.available():
+            tools.extend(google_tools.GOOGLE_TOOLS)
+    except Exception:
+        pass
     return tools
 
 
@@ -1573,6 +1580,10 @@ def execute_tool(name: str, arguments_json: str, workspace: Path) -> str:
         from mahanai.connect import request_rerun
 
         result = json.dumps(request_rerun(args))
+    elif name.startswith(("gmail_", "calendar_", "drive_", "docs_", "sheets_", "slides_", "tasks_", "contacts_", "youtube_", "google_")):
+        from mahanai import google_tools
+
+        result = google_tools.run(name, args)
     else:
         return json.dumps({"error": f"unknown tool: {name}"})
 

@@ -145,7 +145,9 @@ def login(scopes: list[str] | None = None) -> str:
     cid, secret = client_config()
     if not cid:
         raise GoogleAuthError("No Google OAuth client configured. Choose 'Configure OAuth client' first.")
-    scopes = list(dict.fromkeys(DEFAULT_SCOPES + (scopes or [])))
+    from .google_tools import SCOPES as _ECOSYSTEM_SCOPES
+
+    scopes = list(dict.fromkeys(DEFAULT_SCOPES + _ECOSYSTEM_SCOPES + (scopes or [])))
     verifier, challenge = _pkce()
     state = secrets.token_urlsafe(16)
     _, port, done, result = _wait_for_code(state)
