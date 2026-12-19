@@ -25,7 +25,7 @@ from pathlib import Path
 
 import httpx
 
-from .colors import C
+from . import colors as C
 from .config import config_file_path
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
