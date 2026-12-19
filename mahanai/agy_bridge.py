@@ -339,6 +339,91 @@ async def tool_result(req: ToolResultRequest) -> ChatResponse:
         return _response(req.session_id, base_model, slug, used, kind, payload)
 
 
+# ── Embedded use (started lazily by the MahanAI CLI for Gemini models) ─────────
+
+_embedded: dict[str, Any] = {"base": None, "server": None}
+_embedded_lock = __import__("threading").Lock()
+
+
+def _healthy(base: str) -> bool:
+    import httpx
+
+    try:
+        r = httpx.get(f"{base}/health", timeout=2)
+        return r.status_code in (200, 503) and "agy_available" in r.json()
+    except Exception:
+        return False
+
+
+def ensure_running() -> str:
+    """Start the bridge in-process on 127.0.0.1 (once) and return its base URL.
+
+    Only called when a Gemini model is actually used. Reuses an already-running
+    bridge on AGY_PORT; falls back to a free port if that port is taken by
+    something else. Raises RuntimeError if `agy` is missing or startup fails.
+    """
+    import socket
+    import threading
+
+    import uvicorn
+
+    with _embedded_lock:
+        if _embedded["base"] and _healthy(_embedded["base"]):
+            return _embedded["base"]
+        if not shutil.which("agy"):
+            raise RuntimeError("Antigravity CLI (`agy`) not found in PATH. Install it to use Gemini models.")
+        base = f"http://127.0.0.1:{APP_PORT}"
+        if _healthy(base):
+            _embedded["base"] = base
+            return base
+        with socket.socket() as sk:
+            try:
+                sk.bind(("127.0.0.1", APP_PORT))
+                port = APP_PORT
+            except OSError:
+                sk.close()
+                with socket.socket() as sk2:
+                    sk2.bind(("127.0.0.1", 0))
+                    port = sk2.getsockname()[1]
+        cfg = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error")
+        server = uvicorn.Server(cfg)
+        threading.Thread(target=server.run, daemon=True, name="agy-bridge").start()
+        base = f"http://127.0.0.1:{port}"
+        for _ in range(50):
+            if _healthy(base):
+                _embedded.update(base=base, server=server)
+                return base
+            time.sleep(0.1)
+        server.should_exit = True
+        raise RuntimeError("Antigravity bridge failed to start.")
+
+
+def chat_sync(message: str, model: str, effort: str | None, session_id: str, timeout_s: int = 300) -> str:
+    """Send one turn through the embedded bridge and return display text."""
+    import httpx
+
+    base = ensure_running()
+    try:
+        r = httpx.post(
+            f"{base}/v1/chat",
+            json={"message": message, "model": model, "effort": effort,
+                  "session_id": session_id, "timeout_s": timeout_s},
+            timeout=timeout_s + 10,
+        )
+    except httpx.HTTPError as e:
+        raise RuntimeError(f"Antigravity bridge request failed: {e}") from e
+    if r.status_code != 200:
+        try:
+            detail = r.json().get("detail", r.text)
+        except Exception:
+            detail = r.text
+        raise RuntimeError(f"Antigravity error ({r.status_code}): {detail}")
+    d = r.json()
+    if d["type"] == "tool_call":
+        return f"[tool call requested: {d['tool']} {json.dumps(d.get('args') or {})}]"
+    return d.get("content") or ""
+
+
 def main() -> None:
     import uvicorn
 

@@ -410,6 +410,11 @@ AVAILABLE_MODELS: list[dict] = [
     {"label": "GPT-5.3-Codex",         "name": "gpt-5.3-codex-indirect",     "note": "indirect", "group": "OpenAI Codex (Indirect)","mode": "codex_indirect"},
     {"label": "GPT-5.2",               "name": "gpt-5.2-indirect",           "note": "indirect", "group": "OpenAI Codex (Indirect)","mode": "codex_indirect"},
     {"label": "GPT-5.1-Codex-Mini",    "name": "gpt-5.1-codex-mini-indirect","note": "indirect", "group": "OpenAI Codex (Indirect)","mode": "codex_indirect"},
+    {"label": "Gemini Helium", "name": "gemini-helium", "note": "antigravity", "group": "Google Antigravity (Gemini)", "mode": "antigravity"},
+    {"label": "Gemini 4 Neon", "name": "gemini-4-neon", "note": "antigravity", "group": "Google Antigravity (Gemini)", "mode": "antigravity"},
+    {"label": "Gemini 4 Carbon", "name": "gemini-4-carbon", "note": "antigravity", "group": "Google Antigravity (Gemini)", "mode": "antigravity"},
+    {"label": "Gemini 4 Hydrogen", "name": "gemini-4-hydrogen", "note": "antigravity", "group": "Google Antigravity (Gemini)", "mode": "antigravity"},
+    {"label": "Gemini Pro Orchestrator", "name": "gemini-pro-orchestrator", "note": "antigravity", "group": "Google Antigravity (Gemini)", "mode": "antigravity"},
     {"label": "Custom Endpoint",        "name": "custom",                      "note": "custom",   "group": "Custom",                 "mode": "custom"},
 ]
 
@@ -1881,6 +1886,12 @@ def _run_api_request(
         )
 
     messages = [{"role": "user", "content": prompt}]
+
+    if mode == "antigravity":
+        from .agy_bridge import chat_sync as _agy_chat
+        _txt = _agy_chat(prompt, selected["name"], None, f"oneshot-{os.getpid()}")
+        output_target.write(_txt)
+        return _txt
 
     if mode == "codex_direct":
         creds = _get_codex_direct_token()
@@ -4887,6 +4898,24 @@ def main() -> None:
 
         def _user_content(text: str) -> Any:
             return _user_content_with_images(text, _pending_images)
+
+        if selected["mode"] == "antigravity":
+            if _pending_images:
+                print(f"{C.ERR}Clipboard images are not supported by Antigravity models.{C.RST}\n")
+                continue
+            from .agy_bridge import chat_sync as _agy_chat
+            _agy_effort = {"very-high": "xhigh"}.get(current_effort, current_effort)
+            print(f"\n{C.DIM}Antigravity ({selected['name']}, {_agy_effort})…{C.RST}", flush=True)
+            try:
+                reply = _agy_chat(effective_user, selected["name"], _agy_effort, f"mahanai-{os.getpid()}")
+            except Exception as e:
+                print(f"{C.ERR}[Antigravity error]{C.RST} {e}\n")
+                continue
+            print(f"{C.BOT}{C.AI_NAME}{C.RST}: {reply}\n")
+            history.append({"role": "user", "content": effective_user})
+            history.append({"role": "assistant", "content": reply})
+            _post_reply(reply, effective_user, elapsed=time.time() - _reply_t0)
+            continue
 
         if selected["mode"] == "codex_direct":
             creds = _get_codex_direct_token()

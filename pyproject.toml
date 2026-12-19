@@ -29,13 +29,11 @@ dependencies = [
   "Pillow>=9.4.0",
   "prompt-toolkit>=3.0.0",
   "rich>=13.0.0",
+  "fastapi>=0.110",
+  "uvicorn>=0.29",
 ]
 
-[project.optional-dependencies]
-agy = ["fastapi>=0.110", "uvicorn>=0.29"]
-
 [project.scripts]
-mahanai-agy-bridge = "mahanai.agy_bridge:main"
 mahanai = "mahanai.agent:main"
 mahanai-signer = "mahanai.cli_signer:main"
 
