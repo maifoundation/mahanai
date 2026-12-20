@@ -495,10 +495,14 @@ $ pwsh .\scripts\get-started.ps1   # Windows (PowerShell Core)</code></div>
         <div class="code-block"><code>$ /mode claude        # switch to Sonnet 4.6
 $ /mode default      # switch back to Haiku 4.5</code></div>
 
-        <h3 class="doc-h3">OpenAI Codex</h3>
-        <p class="doc-p">Browser-based OAuth login, no API key needed.</p>
+        <h3 class="doc-h3">OpenAI Codex (Indirect)</h3>
+        <p class="doc-p">Browser-based OAuth login, no API key needed. In Endgame (10.0.1+), <code>codex exec</code> routes tool calls through MahanAI's client-side tools (including Google &amp; Gmail).</p>
         <div class="code-block"><code>$ /codex-login       # opens browser
 $ /mode codex        # switch to Codex model</code></div>
+
+        <h3 class="doc-h3">Gemini (Native Antigravity)</h3>
+        <p class="doc-p">Select any Gemini model in <code>/models</code> (<code>agy</code> CLI). The embedded bridge starts lazily on <code>127.0.0.1</code> only when a Gemini model is used, with <code>agy</code> tools locked down so all tool calls route through MahanAI.</p>
+        <div class="code-block"><code>$ /models            # select a Gemini (Antigravity) model</code></div>
 
         <h3 class="doc-h3">NVIDIA NIM</h3>
         <p class="doc-p">Llama 3.3 70B via NVIDIA's inference endpoint.</p>
@@ -667,6 +671,10 @@ $ /mode my-model     # switch to it</code></div>
         <div class="cmd-ref">
           <div class="cmd">/codex-logout</div>
           <div class="desc">Sign out of Codex.</div>
+        </div>
+        <div class="cmd-ref">
+          <div class="cmd">/google-ecosystem</div>
+          <div class="desc">OAuth 2.0 PKCE sign-in, multi-account switching, and 28 built-in tools across Gmail, Calendar, Drive, Docs, Sheets, Slides, Tasks, Contacts, and YouTube.</div>
         </div>
 
         <h2 class="doc-h2">Custom Endpoints</h2>

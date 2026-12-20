@@ -607,8 +607,8 @@
 <section class="hero">
   <div class="wrap">
     <div class="pill">
-      <span class="tag">7.7.1</span>
-      <span>plugin ecosystem · gateway · multi-model · chat history</span>
+      <span class="tag">10.0.3 · Endgame</span>
+      <span>google ecosystem · native antigravity · codex indirect · python-intercept</span>
       <span class="arr">→</span>
     </div>
 
@@ -687,7 +687,7 @@
 ██║ ╚═╝ ██║██║  ██║██║  ██║██║  ██║██║ ╚████║██║  ██║██║
 ╚═╝     ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═══╝╚═╝  ╚═╝╚═╝</pre>
         <div class="rule">================================================================</div>
-        <div class="term-meta"><b>Max 2.0</b> &nbsp;|&nbsp; Claude Haiku 4.5 &nbsp;|&nbsp; <span class="dim">/api-key to save key (persists)</span></div>
+        <div class="term-meta"><b>Endgame 10.0.3</b> &nbsp;|&nbsp; Claude Haiku 4.5 &nbsp;|&nbsp; <span class="dim">/api-key to save key (persists)</span></div>
         <div class="dim">Replies stream live (MAHANAI_STREAM=0 to wait for full text)</div>
         <div class="cmd-line">/help  /exit  /quit</div>
         <div class="rule">================================================================</div>
@@ -750,9 +750,15 @@
           </div>
           <div class="model-row">
             <span class="prov">Codex</span>
-            <span class="nm">GPT-5 · OpenAI Codex</span>
+            <span class="nm">GPT-5 · OpenAI Codex (Indirect)</span>
             <span class="spacer"></span>
             <span class="id">/codex-login</span>
+          </div>
+          <div class="model-row">
+            <span class="prov">Gemini</span>
+            <span class="nm">Native Antigravity (agy CLI)</span>
+            <span class="spacer"></span>
+            <span class="id">/models</span>
           </div>
           <div class="model-row">
             <span class="prov">NVIDIA NIM</span>
@@ -860,6 +866,72 @@
         </p>
       </div>
 
+    </div>
+  </div>
+</section>
+
+<!-- ── PATCH NOTES ───────────────────────────────────── -->
+<section class="section" id="patch-notes">
+  <div class="wrap">
+    <div class="eyebrow">§ 01b · endgame release</div>
+    <h2 class="s-title">Endgame 10.0.0 – 10.0.3<br>patch notes &amp; features.</h2>
+    <p class="s-lead">
+      The Endgame release brings native Google Ecosystem integration, an embedded Antigravity
+      bridge for Gemini models, Codex Indirect tool routing, and MMD <code>python-intercept</code>.
+    </p>
+
+    <div class="grid">
+      <div class="card w2">
+        <div class="ico"><i data-lucide="sparkles"></i></div>
+        <h3>10.0.0 · Endgame</h3>
+        <p>
+          <strong>Google Ecosystem (<code>/google-ecosystem</code>):</strong> OAuth 2.0 PKCE sign-in,
+          multi-account switching, and 28 built-in tools across Gmail, Calendar, Drive, Docs, Sheets,
+          Slides, Tasks, Contacts, and YouTube (stored locally in <code>google_credentials.json</code>, mode <code>0600</code>).<br><br>
+          <strong>Native Antigravity Bridge:</strong> Embedded <code>agy</code> bridge starts lazily on
+          <code>127.0.0.1</code> when a Gemini model is selected in <code>/models</code>.<br><br>
+          <strong>MMD <code>python-intercept</code>:</strong> Inject code before line <code>N</code> of a
+          command's <code>pytknwd</code> block with matching indentation.
+        </p>
+      </div>
+
+      <div class="card w2">
+        <div class="ico"><i data-lucide="shield-check"></i></div>
+        <h3>10.0.1 · Bridge &amp; Codex</h3>
+        <p>
+          <strong>Codex Indirect Tool Routing:</strong> <code>codex exec</code> now routes tool calls
+          through MahanAI's client-side tools (including Google &amp; Gmail), replacing the removed
+          <code>-q</code> flag.<br><br>
+          <strong>Antigravity Lockdown:</strong> <code>agy</code> tools locked down with deny rules,
+          sandbox, and scratch cwd so all tool calls route through MahanAI.<br><br>
+          <strong>Bridge Diagnostics:</strong> <code>agy --output-format json</code>, detached stdin,
+          clearer permission hints, and explicit error reporting on empty output.
+        </p>
+      </div>
+
+      <div class="card w2">
+        <div class="ico"><i data-lucide="zap"></i></div>
+        <h3>10.0.2 · Polish &amp; Docs</h3>
+        <p>
+          <strong>Version &amp; Welcome Banner:</strong> Updated welcome text and codename to
+          <strong>Endgame</strong> across CLI and documentation.<br><br>
+          <strong>Google Auth Fixes:</strong> Fixed <code>google_auth</code> colors import and
+          refined multi-account credential checks.<br><br>
+          <strong>Endgame Documentation:</strong> Updated README and release notes for
+          <code>/google-ecosystem</code>, Gemini Antigravity, and Codex Indirect.
+        </p>
+      </div>
+
+      <div class="card w2">
+        <div class="ico"><i data-lucide="rocket"></i></div>
+        <h3>10.0.3 · Website &amp; Sync</h3>
+        <p>
+          <strong>Release Sync:</strong> Aligns website, docs, and release metadata with the
+          Endgame 10.0.x series.<br><br>
+          <strong>Updated Model Matrix:</strong> Highlights Native Antigravity (Gemini), Codex Indirect,
+          and the 28-tool Google Ecosystem with per-action user approval.
+        </p>
+      </div>
     </div>
   </div>
 </section>
