@@ -23,7 +23,10 @@ class LeanCoreTests(unittest.TestCase):
         self.assertEqual("", out.stdout.strip())
 
     def test_core_dependencies_exclude_extras(self) -> None:
-        import tomllib
+        try:
+            import tomllib
+        except ImportError:  # Python 3.10
+            import tomli as tomllib
         from pathlib import Path
 
         data = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
