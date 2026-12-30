@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, field
 from enum import Enum
 
-from .mmd_parser import MmdAction, MmdCommand, MmdPlugin
+from .mmd_parser import MmdAction, MmdPlugin
 
 
 class ThreatLevel(Enum):

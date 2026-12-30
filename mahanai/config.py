@@ -8,7 +8,6 @@ import stat
 from pathlib import Path
 from typing import Any
 
-from dotenv import load_dotenv
 
 _CONFIG_NAME = "config.json"
 _CONFIG_CACHE: dict[str, Any] = {}
@@ -590,3 +589,60 @@ def save_index_documents(docs: list[dict[str, Any]]) -> None:
 
 def load_index_documents() -> list[dict[str, Any]]:
     return _read_config().get("index_docs", [])
+
+
+# ── Optional extras (opt-in, high-privilege features) ─────────────────────────
+
+def load_enabled_extras() -> list[str]:
+    """Names of optional extras the user has explicitly enabled (e.g. 'plugins')."""
+    raw = _read_config().get("enabled_extras", [])
+    return [str(x) for x in raw] if isinstance(raw, list) else []
+
+
+def save_enabled_extras(names: list[str]) -> None:
+    data = _read_config()
+    if names:
+        data["enabled_extras"] = sorted(set(names))
+    else:
+        data.pop("enabled_extras", None)
+    _write_config(data)
+
+
+# ── Cost-saving model routing ─────────────────────────────────────────────────
+
+def save_route_mode(mode: str) -> None:
+    data = _read_config()
+    data["route_mode"] = "auto" if mode == "auto" else "off"
+    _write_config(data)
+
+
+def load_route_mode() -> str:
+    return "auto" if _read_config().get("route_mode") == "auto" else "off"
+
+
+def save_route_cheap_model(name: str) -> None:
+    data = _read_config()
+    if name:
+        data["route_cheap_model"] = name
+    else:
+        data.pop("route_cheap_model", None)
+    _write_config(data)
+
+
+def load_route_cheap_model() -> str:
+    return str(_read_config().get("route_cheap_model", "") or "")
+
+
+# ── Shell sandbox ─────────────────────────────────────────────────────────────
+
+def save_sandbox_mode(mode: str) -> None:
+    data = _read_config()
+    if mode in ("docker",):
+        data["sandbox"] = mode
+    else:
+        data.pop("sandbox", None)
+    _write_config(data)
+
+
+def load_sandbox_mode() -> str:
+    return "docker" if _read_config().get("sandbox") == "docker" else "none"

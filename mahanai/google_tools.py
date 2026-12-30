@@ -10,7 +10,6 @@ import base64
 import json
 import re
 from email.message import EmailMessage
-from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import quote
 

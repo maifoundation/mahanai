@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>MahanAI Max 3.0</title>
+<title>MahanAI</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
@@ -392,6 +392,36 @@ textarea::placeholder{color:#7e89ac;}
   background-size:100% 4px;mix-blend-mode:soft-light;
 }
 
+/* ── Approvals view ── */
+.hidden{display:none !important;}
+.badge{display:inline-block;min-width:20px;padding:1px 7px;margin-left:8px;border-radius:999px;background:var(--red);color:#fff;font-size:11px;font-weight:700;text-align:center;}
+.badge.zero{background:#2a2f4a;color:var(--muted);}
+#approvals-view{flex:1;overflow-y:auto;padding:28px 40px;}
+.ap-empty{white-space:pre-line;color:var(--muted);text-align:center;margin-top:12vh;line-height:1.8;}
+.ap-card{border:1px solid var(--line);background:var(--panel-solid);border-radius:14px;margin-bottom:20px;overflow:hidden;}
+.ap-head{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);}
+.ap-kind{font-size:10px;font-weight:800;letter-spacing:.08em;padding:3px 8px;border-radius:6px;background:rgba(77,124,255,.15);color:var(--cyan);}
+.ap-kind.shell{background:rgba(255,209,102,.14);color:var(--yellow);}
+.ap-title{font:600 13px 'JetBrains Mono',monospace;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.ap-stat{font:12px 'JetBrains Mono',monospace;color:var(--muted);}
+.ap-stat .a{color:var(--green);} .ap-stat .d{color:var(--red);}
+.ap-diff{font:12px/1.55 'JetBrains Mono',monospace;max-height:46vh;overflow:auto;}
+.ap-row{display:grid;grid-template-columns:44px minmax(0,1fr) 44px minmax(0,1fr);}
+.ap-row>div{padding:0 8px;white-space:pre-wrap;overflow-wrap:break-word;min-height:1.55em;}
+.ap-row>div:nth-child(2){border-right:1px solid var(--line);}
+.ap-row .ln{color:#4b5275;text-align:right;user-select:none;}
+.ap-row .del{background:rgba(255,93,110,.13);} .ap-row .add{background:rgba(125,255,178,.12);}
+.ap-row.skip>div{grid-column:1/-1;text-align:center;color:var(--muted);background:#0e1120;padding:2px;border-right:0;}
+.nav-active{border-color:var(--blue) !important;background:rgba(77,124,255,.14) !important;}
+.ap-cmd{font:13px 'JetBrains Mono',monospace;padding:16px;white-space:pre-wrap;word-break:break-all;}
+.ap-cwd{color:var(--muted);font-size:11px;padding:0 16px 14px;}
+.ap-actions{display:flex;gap:10px;padding:12px 16px;border-top:1px solid var(--line);}
+.btn-approve,.btn-deny{border:0;border-radius:10px;padding:9px 20px;font:700 13px 'Inter',sans-serif;cursor:pointer;}
+.btn-approve{background:var(--green);color:#04120a;} .btn-deny{background:rgba(255,93,110,.16);color:var(--red);}
+.ap-hist{font-size:12px;color:var(--muted);margin:6px 0;font-family:'JetBrains Mono',monospace;}
+.ap-hist .ok{color:var(--green);} .ap-hist .no{color:var(--red);}
+.ap-note{color:var(--muted);font-size:12px;margin-bottom:18px;}
+
 /* ── Toast notification ── */
 .toast{
   position:fixed;bottom:28px;right:28px;z-index:999;
@@ -424,8 +454,14 @@ textarea::placeholder{color:#7e89ac;}
     <div class="logo-icon">𝙼</div>
     <div>
       <h1>MahanAI</h1>
-      <span>MAX 3.0</span>
+      <span>LOCAL GATEWAY</span>
     </div>
+  </div>
+
+  <div style="display:flex;flex-direction:column;gap:8px;">
+    <div class="section-title">Agent actions</div>
+    <button class="action-btn" id="nav-approvals" style="text-align:left;">Review actions <span class="badge zero" id="ap-badge">0</span></button>
+    <button class="action-btn" id="nav-chat" style="text-align:left;">Chat</button>
   </div>
 
   <div style="flex:1;display:flex;flex-direction:column;gap:10px;min-height:0;">
@@ -471,7 +507,7 @@ textarea::placeholder{color:#7e89ac;}
     <div id="hero">
       <div class="hero-logo">𝙼</div>
       <h2>MahanAI</h2>
-      <p>Max 3.0 — multi-model terminal AI with streaming, tools, and persistent memory.</p>
+      <p>Multi-provider terminal coding agent: review proposed edits and commands here.</p>
       <div class="prompt-grid">
         <div class="prompt-card" onclick="fillPrompt(this)">
           <strong>Write code</strong>
@@ -512,12 +548,20 @@ textarea::placeholder{color:#7e89ac;}
     </div>
   </div>
 
+  <section id="approvals-view" class="hidden" aria-live="polite">
+    <div class="ap-note">Proposed file edits and shell commands from a terminal agent started with
+      <code>mahanai --approval-url <span id="ap-origin"></span></code>. Nothing runs until you approve.</div>
+    <div id="ap-list"></div>
+    <div id="ap-history"></div>
+    <div style="margin-top:18px;"><button class="action-btn" id="ap-demo">Load demo proposals</button></div>
+  </section>
+
 </main>
 </div>
 
 <script>
 // ── Config ────────────────────────────────────────────────────────────────────
-const API_BASE = 'http://localhost:8080';
+const API_BASE = location.protocol.startsWith('http') ? location.origin : 'http://localhost:8080';
 const MODELS_URL = API_BASE + '/v1/models';
 const CHAT_URL   = API_BASE + '/v1/chat/completions';
 const STORAGE_SESSIONS = 'mai_sessions_v2';
@@ -966,7 +1010,7 @@ function setOnline(online, models = []) {
   const text = document.getElementById('status-text');
   dot.className = 'dot ' + (online ? '' : 'offline');
   text.textContent = online ? 'CONNECTED' : 'OFFLINE';
-  document.getElementById('st-backend').textContent = online ? 'localhost:8080' : 'Unreachable';
+  document.getElementById('st-backend').textContent = online ? (location.host || 'localhost:8080') : 'Unreachable';
   document.getElementById('st-backend').className = online ? 'status-ok' : 'status-err';
   document.getElementById('st-model').textContent = models.length ? `${models.length} models` : '—';
 }
@@ -1028,13 +1072,118 @@ function restoreLastSession() {
   renderSessionList();
 }
 
+// ── Action approvals (side-by-side diff + shell commands) ─────────────────────
+const apView = document.getElementById('approvals-view');
+const chatArea = document.getElementById('chat-area');
+const bottomPanel = document.querySelector('.bottom-panel');
+const navApprovals = document.getElementById('nav-approvals');
+const navChat = document.getElementById('nav-chat');
+const apList = document.getElementById('ap-list');
+const apHist = document.getElementById('ap-history');
+const apBadge = document.getElementById('ap-badge');
+document.getElementById('ap-origin').textContent = API_BASE;
+let gatewayKey = sessionStorage.getItem('mai_gateway_key') || '';
+
+function apFetch(path, opts = {}) {
+  const headers = Object.assign({'Content-Type': 'application/json'}, opts.headers || {});
+  if (gatewayKey) headers['Authorization'] = 'Bearer ' + gatewayKey;
+  return fetch(API_BASE + path, Object.assign({}, opts, {headers}));
+}
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;   // textContent only: model output is untrusted
+  return n;
+}
+function showView(name) {
+  const ap = name === 'approvals';
+  apView.classList.toggle('hidden', !ap);
+  chatArea.classList.toggle('hidden', ap);
+  if (bottomPanel) bottomPanel.classList.toggle('hidden', ap);
+  navApprovals.classList.toggle('nav-active', ap);
+  navChat.classList.toggle('nav-active', !ap);
+  if (ap) refreshApprovals();
+}
+async function decide(id, decision) {
+  const r = await apFetch('/api/approvals/' + id + '/decision', {method: 'POST', body: JSON.stringify({decision})});
+  if (!r.ok) showToast('Could not record decision (' + r.status + ')');
+  refreshApprovals();
+}
+function diffRows(rows) {
+  const box = el('div', 'ap-diff');
+  for (const r of rows) {
+    const row = el('div', 'ap-row' + (r.t === 'skip' ? ' skip' : ''));
+    if (r.t === 'skip') { row.appendChild(el('div', '', '⋯ ' + r.n + ' unchanged lines ⋯')); box.appendChild(row); continue; }
+    const delSide = r.t === 'del' || r.t === 'chg', addSide = r.t === 'add' || r.t === 'chg';
+    row.appendChild(el('div', 'ln', r.ln ?? ''));
+    row.appendChild(el('div', delSide ? 'del' : '', r.l ?? ''));
+    row.appendChild(el('div', 'ln', r.rn ?? ''));
+    row.appendChild(el('div', addSide ? 'add' : '', r.r ?? ''));
+    box.appendChild(row);
+  }
+  return box;
+}
+function approvalCard(it) {
+  const card = el('div', 'ap-card');
+  const head = el('div', 'ap-head');
+  head.appendChild(el('span', 'ap-kind' + (it.kind === 'shell' ? ' shell' : ''), it.kind === 'shell' ? 'SHELL' : 'EDIT'));
+  head.appendChild(el('span', 'ap-title', it.kind === 'shell' ? '$ ' + it.command.split('\n')[0] : it.path));
+  if (it.kind === 'file_edit') {
+    const st = el('span', 'ap-stat');
+    st.appendChild(el('span', 'a', '+' + it.added)); st.appendChild(document.createTextNode(' '));
+    st.appendChild(el('span', 'd', '−' + it.removed));
+    head.appendChild(st);
+  }
+  card.appendChild(head);
+  if (it.kind === 'file_edit') {
+    card.appendChild(it.rows.length ? diffRows(it.rows) : el('div', 'ap-cmd', '(no textual changes)'));
+  } else {
+    card.appendChild(el('div', 'ap-cmd', it.command));
+    if (it.cwd) card.appendChild(el('div', 'ap-cwd', 'in ' + it.cwd));
+  }
+  const act = el('div', 'ap-actions');
+  const ok = el('button', 'btn-approve', 'Approve'), no = el('button', 'btn-deny', 'Deny');
+  ok.onclick = () => decide(it.id, 'approve'); no.onclick = () => decide(it.id, 'deny');
+  act.append(ok, no); card.appendChild(act);
+  return card;
+}
+async function refreshApprovals() {
+  try {
+    const r = await apFetch('/api/approvals');
+    if (r.status === 401) {
+      const k = prompt('This gateway needs its API key:');
+      if (k) { gatewayKey = k; sessionStorage.setItem('mai_gateway_key', k); return refreshApprovals(); }
+      return;
+    }
+    const d = await r.json();
+    apBadge.textContent = d.pending.length;
+    apBadge.classList.toggle('zero', d.pending.length === 0);
+    apList.replaceChildren(...(d.pending.length ? d.pending.map(approvalCard)
+      : [el('div', 'ap-empty', 'No pending actions.\nStart the agent with --approval-url ' + API_BASE + ' or load the demo.')]));
+    apHist.replaceChildren(...d.history.map(h => {
+      const line = el('div', 'ap-hist');
+      line.appendChild(el('span', h.status === 'approved' ? 'ok' : 'no', h.status === 'approved' ? '✓ approved ' : '✗ denied '));
+      line.appendChild(document.createTextNode(h.kind === 'shell' ? h.command.slice(0, 90) : h.path));
+      return line;
+    }));
+  } catch { /* gateway offline: status polling shows it */ }
+}
+navApprovals.onclick = () => showView('approvals');
+navChat.onclick = () => showView('chat');
+navChat.classList.add('nav-active');
+document.getElementById('ap-demo').onclick = async () => { await apFetch('/api/approvals/demo', {method: 'POST', body: '{}'}); refreshApprovals(); };
+setInterval(() => { if (!document.hidden) refreshApprovals(); }, 2000);
+refreshApprovals();
+
 // ── Status polling ────────────────────────────────────────────────────────────
 async function pollStatus() {
+  if (!serverOnline) {
+    await loadModels();
+    return;
+  }
   try {
     const resp = await fetch(MODELS_URL, { signal: AbortSignal.timeout(3000) });
-    if (resp.ok && !serverOnline) {
-      await loadModels(); // re-populate if we just came online
-    } else if (!resp.ok) {
+    if (!resp.ok && resp.status !== 429) {
       setOnline(false);
     }
   } catch {

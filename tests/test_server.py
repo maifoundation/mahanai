@@ -9,7 +9,7 @@ class ServerBehaviorTests(unittest.TestCase):
     def test_root_serves_embedded_web_ui(self) -> None:
         body = server._webui_bytes().decode("utf-8")
 
-        self.assertIn("<title>MahanAI Max 3.0</title>", body)
+        self.assertIn("<title>MahanAI</title>", body)
         self.assertIn("MODEL_LABELS", body)
 
     def test_models_endpoint_uses_indirect_codex_suffixes(self) -> None:

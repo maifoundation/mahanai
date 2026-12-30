@@ -16,7 +16,7 @@ openai.APIStatusError = RuntimeError
 openai.OpenAI = object
 sys.modules.setdefault("openai", openai)
 
-from mahanai import agent, store
+from mahanai import quickstart, agent, store
 
 
 class StoreAuthTests(unittest.TestCase):
@@ -43,15 +43,17 @@ class StoreAuthTests(unittest.TestCase):
                     self.assertEqual(store.get_store_token(), "gho_test_token")
                     open_browser.assert_called_once()
 
-    def test_onboarding_wizard_recommends_github_auth_with_default_yes(self) -> None:
-        prompts = iter(["1", ""])
+    def test_onboarding_wizard_never_prompts_for_github_or_keys_when_ollama_present(self) -> None:
+        status = quickstart.OllamaStatus(True, "http://localhost:11434", ["qwen2.5-coder:7b"])
         with tempfile.TemporaryDirectory() as td:
             with patch.dict(os.environ, {"MAHANAI_CONFIG_DIR": td}, clear=False), \
-                 patch.object(agent, "input", side_effect=lambda _: next(prompts)), \
-                 patch.object(agent, "_run_github_store_login", return_value="mahan") as github_login:
-                agent._run_onboarding_wizard()
+                 patch.object(quickstart, "detect_ollama", return_value=status), \
+                 patch.object(agent, "input", side_effect=AssertionError("no prompts expected")), \
+                 patch.object(agent, "_run_github_store_login") as github_login:
+                done = agent._run_onboarding_wizard()
 
-        github_login.assert_called_once_with()
+        self.assertTrue(done)
+        github_login.assert_not_called()
 
     def test_github_store_login_falls_back_to_pat_when_oauth_not_configured(self) -> None:
         prompts = iter(["ghp_test_token"])

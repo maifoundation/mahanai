@@ -14,7 +14,7 @@ from pathlib import Path
 
 import httpx
 
-from .mmd_parser import MmdPlugin, parse_mmd_file
+from .mmd_parser import parse_mmd_file
 
 GH_API = "https://api.github.com"
 STORE_TOPIC = "mahanai-plugin"

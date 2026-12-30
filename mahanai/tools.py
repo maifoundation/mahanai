@@ -453,18 +453,20 @@ def _interact_tool() -> dict[str, Any]:
 
 
 def get_tools() -> list[dict[str, Any]]:
+    from mahanai import extras
     from mahanai.config import load_interact_enabled
 
     tools = list(TOOLS) + list(CONNECT_TOOLS)
-    if load_interact_enabled():
+    if extras.is_enabled("interact") and load_interact_enabled():
         tools.append(_interact_tool())
-    try:
-        from mahanai import google_tools
+    if extras.is_enabled("google"):
+        try:
+            from mahanai import google_tools
 
-        if google_tools.available():
-            tools.extend(google_tools.GOOGLE_TOOLS)
-    except Exception:
-        pass
+            if google_tools.available():
+                tools.extend(google_tools.GOOGLE_TOOLS)
+        except Exception:
+            pass
     return tools
 
 
@@ -859,6 +861,12 @@ def _approve_command(cmd: str) -> tuple[bool, str]:
         if prefix in always.get("command_prefixes", []):
             return True, ""
 
+    from mahanai import approvals
+
+    remote = approvals.remote_decide("shell", title=cmd[:80], command=cmd, cwd=str(Path.cwd()))
+    if remote is not None:
+        return remote
+
     # ── Build prompt ──────────────────────────────────────────────────────────
     cat_label = {
         "git":    "Git Command",
@@ -898,7 +906,9 @@ def _approve_command(cmd: str) -> tuple[bool, str]:
     return False, msg or "Command was denied by the user."
 
 
-def _approve_file_op(op: str, display_path: str) -> tuple[bool, str]:
+def _approve_file_op(
+    op: str, display_path: str, *, diff: tuple[str, str] | None = None,
+) -> tuple[bool, str]:
     """
     Show an approval prompt for a file operation.
     Returns (approved, denial_message_for_ai).
@@ -912,6 +922,16 @@ def _approve_file_op(op: str, display_path: str) -> tuple[bool, str]:
     always = load_always_allowed()
     if op in always.get("file_ops", []):
         return True, ""
+
+    if op in ("write_file", "append_file"):
+        from mahanai import approvals
+
+        old_text, new_text = diff if diff is not None else ("", "")
+        remote = approvals.remote_decide(
+            "file_edit", title=display_path, path=display_path, old=old_text, new=new_text,
+        )
+        if remote is not None:
+            return remote
 
     op_labels = {
         "read_file":      "Read File",
@@ -994,24 +1014,19 @@ def run_command(base: Path, args: dict[str, object]) -> str:
             "cwd": str(cwd),
         })
 
-    print(f"\n{C.OK}⚡Running:{C.RST} {cmd}", flush=True)
+    from mahanai import sandbox
+
+    sandboxed = sandbox.get_sandbox_mode() == "docker"
+    print(f"\n{C.OK}⚡Running{' (docker sandbox)' if sandboxed else ''}:{C.RST} {cmd}", flush=True)
     try:
-        proc = subprocess.run(
-            cmd,
-            shell=True,
-            cwd=str(cwd),
-            capture_output=True,
-            text=True,
-            timeout=max(1, timeout),
-            env=os.environ.copy(),
-        )
+        proc = sandbox.run_shell(cmd, workspace=base, cwd=cwd, timeout=timeout)
         out = (proc.stdout or "") + (proc.stderr or "")
         if len(out) > 100_000:
             out = out[:100_000] + "\n… [truncated]"
         return json.dumps({"exit_code": proc.returncode, "output": out, "cwd": str(cwd)})
     except subprocess.TimeoutExpired:
         return json.dumps({"error": f"timed out after {timeout}s", "command": cmd})
-    except OSError as e:
+    except (OSError, sandbox.SandboxError) as e:
         return json.dumps({"error": str(e), "command": cmd})
 
 
@@ -1076,13 +1091,20 @@ def _show_write_diff(path: Path, new_content: str) -> None:
     print()
 
 
+def _read_text_or_empty(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
 def write_file(base: Path, args: dict[str, object]) -> str:
     raw_path = str(args.get("path", ""))
     path = _resolve_path(base, raw_path)
     content = str(args.get("content", ""))
 
     _show_write_diff(path, content)
-    approved, denial_msg = _approve_file_op("write_file", str(path))
+    approved, denial_msg = _approve_file_op("write_file", str(path), diff=(_read_text_or_empty(path), content))
     if not approved:
         return json.dumps({"error": "user_denied", "message": denial_msg, "path": str(path)})
 
@@ -1099,7 +1121,9 @@ def append_file(base: Path, args: dict[str, object]) -> str:
     path = _resolve_path(base, raw_path)
     content = str(args.get("content", ""))
 
-    approved, denial_msg = _approve_file_op("append_file", str(path))
+    approved, denial_msg = _approve_file_op(
+        "append_file", str(path), diff=(_read_text_or_empty(path), _read_text_or_empty(path) + content),
+    )
     if not approved:
         return json.dumps({"error": "user_denied", "message": denial_msg, "path": str(path)})
 
@@ -1185,6 +1209,14 @@ def python_repl(base: Path, args: dict[str, object]) -> str:
     if not code:
         return json.dumps({"error": "empty code"})
     timeout = int(args.get("timeout_seconds") or 30)
+
+    from mahanai import sandbox
+
+    if sandbox.get_sandbox_mode() == "docker":
+        return json.dumps({
+            "error": "python_repl runs on the host and is disabled in docker sandbox mode; "
+                     "use run_command (e.g. `python -c ...`) instead.",
+        })
 
     print(f"\n{C.WARN}  Python REPL{C.RST}")
     lines = code.split("\n")
@@ -1383,7 +1415,7 @@ def edit_file(base: Path, args: dict[str, object]) -> str:
     new_content = original.replace(old_string, new_string, 1)
     _show_write_diff(path, new_content)
 
-    approved, denial_msg = _approve_file_op("write_file", str(path))
+    approved, denial_msg = _approve_file_op("write_file", str(path), diff=(original, new_content))
     if not approved:
         return json.dumps({"error": "user_denied", "message": denial_msg, "path": str(path)})
 
@@ -1475,18 +1507,15 @@ def batch_approve_and_execute(
                 return cid, json.dumps({"exit_code": 0, "output": f"{cwd}\n", "cwd": str(cwd)})
             print(f"\n{C.OK}⚡Running:{C.RST} {cmd}", flush=True)
             try:
-                proc = subprocess.run(
-                    cmd, shell=True, cwd=str(cwd),
-                    capture_output=True, text=True,
-                    timeout=max(1, timeout), env=os.environ.copy(),
-                )
+                from mahanai import sandbox
+                proc = sandbox.run_shell(cmd, workspace=workspace, cwd=cwd, timeout=timeout)
                 out = (proc.stdout or "") + (proc.stderr or "")
                 if len(out) > 100_000:
                     out = out[:100_000] + "\n… [truncated]"
                 return cid, json.dumps({"exit_code": proc.returncode, "output": out, "cwd": str(cwd)})
             except subprocess.TimeoutExpired:
                 return cid, json.dumps({"error": f"timed out after {timeout}s", "command": cmd})
-            except OSError as e:
+            except (OSError, sandbox.SandboxError) as e:
                 return cid, json.dumps({"error": str(e), "command": cmd})
         elif name == "read_file":
             path = _resolve_path(workspace, str(args.get("path", "")))
@@ -1556,6 +1585,10 @@ def execute_tool(name: str, arguments_json: str, workspace: Path) -> str:
     elif name == "web_search":
         result = web_search(workspace, args)
     elif name == "interact":
+        from mahanai import extras
+
+        if not extras.is_enabled("interact"):
+            return json.dumps({"error": extras.disabled_message("interact")})
         result = interact(workspace, args)
     elif name == "connect_get_config_view":
         from mahanai.connect import get_config_view
@@ -1581,6 +1614,10 @@ def execute_tool(name: str, arguments_json: str, workspace: Path) -> str:
 
         result = json.dumps(request_rerun(args))
     elif name.startswith(("gmail_", "calendar_", "drive_", "docs_", "sheets_", "slides_", "tasks_", "contacts_", "youtube_", "google_")):
+        from mahanai import extras
+
+        if not extras.is_enabled("google"):
+            return json.dumps({"error": extras.disabled_message("google")})
         from mahanai import google_tools
 
         result = google_tools.run(name, args)

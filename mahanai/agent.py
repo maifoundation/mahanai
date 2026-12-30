@@ -53,7 +53,6 @@ from mahanai.config import (
     load_ollama_providers,
     load_plugins,
     load_theme,
-    load_custom_theme_path,
     load_custom_theme_info,
     save_interact_always_allow,
     remove_ollama_provider,
@@ -79,7 +78,6 @@ from mahanai.config import (
     load_aliases,
     save_alias,
     remove_alias,
-    sessions_dir,
     save_session,
     load_session,
     list_sessions,
@@ -102,11 +100,49 @@ from mahanai.config import (
     load_context_limit,
     load_interact_enabled,
 )
-from mahanai.mmd_parser import MmdPlugin, parse_mmd_file
-from mahanai.plugin_security import scan_plugin_security, format_security_report
-from mahanai.plugin_signer import PluginVerificationManager
-from mahanai.plugin_audit import get_audit_logger
+from mahanai import extras as _extras
+from mahanai import routing as _routing
 from mahanai.rc_parser import parse_rc_file
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # plugin machinery is an optional extra: never imported by default
+    from mahanai.mmd_parser import MmdPlugin
+
+
+# ── Lazy shims for the optional "plugins" extra ───────────────────────────────
+# These keep `import mahanai.agent` free of the .mmd/.mai plugin stack. The real
+# modules are imported only when a plugin feature is actually used (and enabled).
+
+def parse_mmd_file(path):  # noqa: ANN001
+    from mahanai.mmd_parser import parse_mmd_file as _impl
+    return _impl(path)
+
+
+def scan_plugin_security(plugin):  # noqa: ANN001
+    from mahanai.plugin_security import scan_plugin_security as _impl
+    return _impl(plugin)
+
+
+def format_security_report(report, verbose=False):  # noqa: ANN001
+    from mahanai.plugin_security import format_security_report as _impl
+    return _impl(report, verbose=verbose)
+
+
+def get_audit_logger():
+    from mahanai.plugin_audit import get_audit_logger as _impl
+    return _impl()
+
+
+class _LazyPluginVerifier:
+    """Defers constructing PluginVerificationManager until first use."""
+
+    _inst = None
+
+    def __getattr__(self, name: str):
+        if _LazyPluginVerifier._inst is None:
+            from mahanai.plugin_signer import PluginVerificationManager
+            _LazyPluginVerifier._inst = PluginVerificationManager()
+        return getattr(_LazyPluginVerifier._inst, name)
 
 
 _CODEX_LOGIN_SUCCESS_PATH = Path(__file__).parent.parent / "logedin.html"
@@ -127,9 +163,8 @@ def _codex_login_success_bytes() -> bytes:
     """Return the bundled page shown after a successful Codex login."""
     return _CODEX_LOGIN_SUCCESS_HTML_BYTES
 from mahanai.system_info import describe_runtime
-from mahanai.tools import get_tools, batch_approve_and_execute, execute_tool, normalize_tool_arguments_json, set_autonomous_mode, is_autonomous_mode
+from mahanai.tools import get_tools, batch_approve_and_execute, execute_tool, set_autonomous_mode, is_autonomous_mode
 from mahanai.chat_history import (
-    is_chat_history_setup,
     save_chat_history_config,
     load_chat_history_config,
     save_project,
@@ -137,9 +172,7 @@ from mahanai.chat_history import (
     remove_project,
     save_active_project,
     load_active_project,
-    get_chats_dir,
     save_chat,
-    list_chats,
     search_chats,
     load_chat_by_name,
     rename_chat_file,
@@ -148,8 +181,8 @@ from mahanai.chat_history import (
 )
 
 # ── Plugin registry ───────────────────────────────────────────────────────────
-_LOADED_PLUGINS: dict[str, MmdPlugin] = {}  # name → MmdPlugin
-_plugin_verifier = PluginVerificationManager()  # Handles signature verification
+_LOADED_PLUGINS: "dict[str, MmdPlugin]" = {}  # name → MmdPlugin
+_plugin_verifier = _LazyPluginVerifier()  # Handles signature verification (lazy)
 _PLUGIN_THEME_SLUGS: dict[str, list[str]] = {}
 
 
@@ -197,7 +230,9 @@ def _launch_plugin_tk_window(source: str, workspace: Path) -> None:
 
 
 def _inject_saved_plugins() -> None:
-    """Load persisted .mmd plugins from config on startup."""
+    """Load persisted .mmd plugins from config on startup (only if the extra is enabled)."""
+    if not _extras.is_enabled("plugins"):
+        return
     for name, entry in list(load_plugins().items()):
         p = entry.get("path", "")
         try:
@@ -273,29 +308,12 @@ def _ensure_interact_dependencies() -> tuple[bool, str]:
     if os.environ.get("WAYLAND_DISPLAY") or os.environ.get("XDG_SESSION_TYPE", "").strip().lower() == "wayland":
         return False, "Wayland session detected, but ydotool is missing and X11 fallback is unavailable because Xauthority is not usable."
 
-    installer = [
-        sys.executable,
-        "-m",
-        "pip",
-        "install",
-        "--upgrade",
-        "pyautogui",
-        "pillow",
-    ]
-    try:
-        proc = subprocess.run(installer, capture_output=True, text=True, timeout=300)
-        if proc.returncode != 0:
-            return False, (proc.stderr or proc.stdout or "pip install failed").strip()
-    except Exception as e:
-        return False, str(e)
-
-    try:
-        import pyautogui  # noqa: F401
-        return True, "Interact is ready with the X11 pyautogui fallback."
-    except Exception as e:
-        if _wayland_helpers_available():
-            return True, "Interact is ready with Wayland helpers."
-        return False, str(e)
+    # MahanAI never pip-installs packages on its own: computer control is an
+    # explicit opt-in extra.
+    return False, (
+        "Computer control needs the optional 'interact' extra. "
+        "Install it yourself with: pip install 'mahanai[interact]'"
+    )
 
 
 # ── Shell history ─────────────────────────────────────────────────────────────
@@ -418,6 +436,16 @@ AVAILABLE_MODELS: list[dict] = [
     {"label": "Custom Endpoint",        "name": "custom",                      "note": "custom",   "group": "Custom",                 "mode": "custom"},
 ]
 
+def _sandbox_requested() -> bool:
+    from mahanai.sandbox import get_sandbox_mode
+    return get_sandbox_mode() == "docker"
+
+
+def _cfg_load_route_mode() -> str:
+    from mahanai.config import load_route_mode
+    return load_route_mode()
+
+
 def _build_ollama_url(address: str, port: int) -> str:
     """Build Ollama base URL: strip protocol prefix, skip port for domain addresses."""
     addr = address.strip()
@@ -483,7 +511,10 @@ def _clipboard_image_warning() -> str | None:
 
 def _capture_clipboard_image() -> dict[str, str] | None:
     """Read a clipboard bitmap and encode it as a portable PNG data URL."""
-    from PIL import Image, ImageGrab
+    try:
+        from PIL import Image, ImageGrab
+    except ImportError:  # Pillow is the optional 'images' extra
+        return None
 
     try:
         clipboard = ImageGrab.grabclipboard()
@@ -537,7 +568,7 @@ def _gradient_line(text, colors):
 
 def _banner_metadata_line(model_label: str, width: int) -> str:
     """Fill a banner row with balanced padding around its separator."""
-    version = "Endgame (10.0.2)"
+    version = f"Endgame ({__version__})"
     padding = max(2, width - len(version) - 1 - len(model_label))
     left_padding = padding // 2
     right_padding = padding - left_padding
@@ -710,13 +741,23 @@ _MODEL_PRICING: dict[str, tuple[float, float]] = {
     "meta/llama-3.3-70b-instruct": (0.35,   0.4),
 }
 
+# Commands that belong to optional, high-privilege extras (off by default).
+_EXTRA_GATED_COMMANDS: dict[str, str] = {
+    "/store": "plugins",
+    "/plugin-load": "plugins",
+    "/plugin-list": "plugins",
+    "/plugin-unload": "plugins",
+    "/plugin-audit": "plugins",
+    "/google-ecosystem": "google",
+}
+
 # ── All slash commands for TAB completion and palette ─────────────────────────
 _ALL_COMMANDS: list[tuple[str, str]] = [
     ("/api-key",          "Save/clear server API key"),
     ("/api-key-nvidia",   "Save/clear NVIDIA direct API key"),
     ("/codex-login",      "Sign in to OpenAI (Codex Direct)"),
     ("/codex-logout",     "Remove OpenAI credentials"),
-    ("/google-ecosystem", "Google sign-in & account management"),
+    ("/google-ecosystem", "[extra] Google sign-in & account management"),
     ("/models",           "Interactive model selector (↑↓ arrows)"),
     ("/set-def-model",    "Set the model used by future sessions"),
     ("/mode",             "Quick-switch mode: claude, default"),
@@ -790,7 +831,9 @@ _ALL_COMMANDS: list[tuple[str, str]] = [
     ("/plugin-list",      "Show all loaded plugins"),
     ("/plugin-unload",    "Unload a plugin by name"),
     ("/plugin-audit",     "Show plugin security audit log"),
-    ("/store",            "Plugin store: browse, search, install, upload"),
+    ("/store",            "[extra] Plugin store: browse, search, install, upload"),
+    ("/extras",           "Show/enable optional extras (plugins, google, interact)"),
+    ("/route",            "Cost-saving model routing: /route auto|off|cheap <model>"),
     ("/help",             "Show all available commands"),
     ("/exit",             "Exit MahanAI"),
     ("/quit",             "Exit MahanAI"),
@@ -1197,44 +1240,63 @@ def _model_index_for_name(model_name: str) -> int | None:
     return next((i for i, m in enumerate(AVAILABLE_MODELS) if m["name"] == model_name), None)
 
 
-def _run_onboarding_wizard() -> None:
-    """First-run interactive setup wizard."""
-    print(f"\n{C.OK}Welcome to MahanAI Endgame (v10.0.2)!{C.RST}")
-    print(f"{C.DIM}Let's get you set up in 60 seconds.{C.RST}\n")
+def _safe_input(prompt: str, default: str = "") -> str:
+    try:
+        return input(prompt).strip() or default
+    except (EOFError, KeyboardInterrupt):
+        return default
 
-    print(f"{C.DIM}Choose your default model:{C.RST}")
-    print(f"  {C.OK}1{C.RST}  Claude Haiku 4.5   {C.DIM}(fast, free via Claude CLI){C.RST}")
-    print(f"  {C.OK}2{C.RST}  Claude Sonnet 4.6  {C.DIM}(balanced, via Claude CLI){C.RST}")
-    print(f"  {C.OK}3{C.RST}  Llama 3.3 70B      {C.DIM}(NVIDIA NIM — needs API key){C.RST}")
-    print(f"  {C.OK}4{C.RST}  Custom / Ollama    {C.DIM}(configure later with /custom or /add-ollama){C.RST}")
-    choice = input(f"  {C.DIM}Choice [1]: {C.RST}").strip() or "1"
 
-    if choice == "3":
+def _run_onboarding_wizard() -> bool:
+    """First-run setup. Prefers a local Ollama: no sign-ups, OAuth or API keys.
+
+    Returns True if a model was configured (and the wizard should not run again).
+    """
+    from mahanai import quickstart
+
+    print(f"\n{C.OK}Welcome to MahanAI (v{__version__}).{C.RST}")
+    status = quickstart.detect_ollama()
+    if status.ready:
+        model_name = quickstart.configure_ollama(status)
+        print(f"{C.OK}Found Ollama at {status.host}{C.RST} {C.DIM}({len(status.models)} model(s)){C.RST}")
+        print(f"  Default model: {C.OK}{model_name}{C.RST}  {C.DIM}- local, free, no API key needed.{C.RST}")
+        print(f"  {C.DIM}Try: \"explain what this repo does\"   |   /models to switch   |   /help{C.RST}\n")
+        mark_onboarding_complete()
+        return True
+
+    if status.reachable:
+        print(f"{C.WARN}Ollama is running but has no models yet.{C.RST} Pull one (about 1 minute):")
+        print(f"    {C.OK}ollama pull {quickstart.RECOMMENDED_MODEL}{C.RST}")
+        print(f"  {C.DIM}Then restart mahanai - setup will finish automatically.{C.RST}\n")
+        return False
+
+    print(f"{C.DIM}No local Ollama detected at {status.host}. Zero-API-key setup:{C.RST}")
+    print(f"  1. Install Ollama   {C.OK}https://ollama.com/download{C.RST}")
+    print(f"  2. {C.OK}ollama pull {quickstart.RECOMMENDED_MODEL}{C.RST}")
+    print(f"  3. Run {C.OK}mahanai{C.RST} again\n")
+    print(f"{C.DIM}Or use something you already have:{C.RST}")
+    print(f"  {C.OK}1{C.RST}  Claude via Claude Code CLI  {C.DIM}(needs `claude` on PATH){C.RST}")
+    print(f"  {C.OK}2{C.RST}  NVIDIA NIM                  {C.DIM}(free-tier API key){C.RST}")
+    print(f"  {C.OK}3{C.RST}  Custom OpenAI-compatible endpoint {C.DIM}(configure with /custom){C.RST}")
+    print(f"  {C.OK}Enter{C.RST}  Skip for now")
+    choice = _safe_input(f"  {C.DIM}Choice [skip]: {C.RST}")
+    if choice == "1":
+        save_default_model("claude-haiku-4-5-20251001")
+        print(f"  {C.DIM}Claude CLI mode selected. Make sure 'claude' is on your PATH.{C.RST}\n")
+    elif choice == "2":
         save_default_model("meta/llama-3.3-70b-instruct")
-        key = input(f"  {C.DIM}NVIDIA API key (leave blank to skip): {C.RST}").strip()
+        key = _safe_input(f"  {C.DIM}NVIDIA API key (blank to add later with /api-key-nvidia): {C.RST}")
         if key:
             from mahanai.config import save_nvidia_api_key
             save_nvidia_api_key(key)
-            print(f"  {C.OK}NVIDIA key saved.{C.RST}")
-    elif choice in ("1", "2"):
-        save_default_model("claude-haiku-4-5-20251001" if choice == "1" else "claude-sonnet-4-6")
-        print(f"  {C.DIM}Claude CLI mode selected. Make sure 'claude' is on your PATH.{C.RST}")
+            print(f"  {C.OK}NVIDIA key saved.{C.RST}\n")
+    elif choice == "3":
+        print(f"  {C.DIM}Use /custom inside mahanai to set your endpoint.{C.RST}\n")
     else:
-        save_default_model(DEFAULT_MODEL)
-
-    gh_choice = input(f"\n  {C.DIM}Set up GitHub marketplace access now? [Y/n]: {C.RST}").strip().lower()
-    if gh_choice in ("", "y", "yes"):
-        _run_github_store_login()
-
-    print(f"\n{C.OK}5 commands to know:{C.RST}")
-    print(f"  {C.OK}/models{C.RST}   {C.DIM}switch models interactively{C.RST}")
-    print(f"  {C.OK}/cmd{C.RST}      {C.DIM}search all commands (command palette){C.RST}")
-    print(f"  {C.OK}/remember{C.RST} {C.DIM}save a persistent note{C.RST}")
-    print(f"  {C.OK}/branch{C.RST}   {C.DIM}save/load conversation branches{C.RST}")
-    print(f"  {C.OK}/help{C.RST}     {C.DIM}show all 60+ commands{C.RST}")
-
-    print(f"\n{C.DIM}TAB completes slash commands. Type /help anytime.{C.RST}\n")
+        print(f"{C.DIM}Skipped. Setup will be offered again next launch (or run `mahanai --setup`).{C.RST}\n")
+        return False
     mark_onboarding_complete()
+    return True
 
 
 def _run_github_store_login() -> str | None:
@@ -1882,6 +1944,71 @@ def _select_and_save_default_model() -> dict[str, Any] | None:
     return chosen
 
 
+def _fetch_message_with_tools(
+    api_key: str,
+    messages: list[dict[str, Any]],
+    model: str,
+    base_url: str,
+    tools: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """One non-streaming OpenAI-style chat call that may return ``tool_calls``."""
+    url = base_url.rstrip("/") + "/chat/completions"
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    payload = {"model": model, "messages": messages, "tools": tools, "stream": False}
+    with httpx.Client(timeout=300.0, follow_redirects=True) as http:
+        response = http.post(url, headers=headers, json=payload)
+        response.raise_for_status()
+        return response.json()["choices"][0]["message"]
+
+
+def _run_tool_loop(
+    api_key: str,
+    model: str,
+    messages: list[dict[str, Any]],
+    workspace: Path,
+    base_url: str,
+    max_rounds: int,
+) -> str | None:
+    """Native tool-calling loop (file edits, shell, etc. with approval prompts).
+
+    Returns the final text, or ``None`` if the endpoint rejects tool calling so the
+    caller can fall back to plain chat.
+    """
+    tools = get_tools()
+    for round_no in range(max_rounds):
+        try:
+            msg = _fetch_message_with_tools(api_key, messages, model, base_url, tools)
+        except httpx.HTTPStatusError as e:
+            if round_no == 0 and e.response.status_code in (400, 404, 422, 501):
+                print(
+                    f"{C.DIM}[{model} doesn't support tool calls here; continuing as plain chat. "
+                    f"For file edits, pick a tool-capable model, e.g. qwen2.5-coder or llama3.1.]{C.RST}",
+                    flush=True,
+                )
+                return None
+            raise
+        calls = msg.get("tool_calls") or []
+        content = msg.get("content") or ""
+        if not calls:
+            print(content, end="", flush=True)
+            return content
+        if content:
+            print(content, flush=True)
+        for c in calls:
+            c.setdefault("id", f"call_{uuid.uuid4().hex[:12]}")
+        messages.append({"role": "assistant", "content": content, "tool_calls": calls})
+        batch = [
+            (c["id"], c["function"]["name"], c["function"].get("arguments") or "{}")
+            for c in calls
+        ]
+        results = batch_approve_and_execute(batch, workspace)
+        for c in calls:
+            messages.append({"role": "tool", "tool_call_id": c["id"], "content": results.get(c["id"], "{}")})
+    limit_msg = "[MahanAI] Stopped after maximum tool rounds."
+    print(limit_msg, end="", flush=True)
+    return limit_msg
+
+
 def run_turn(
     client: OpenAI,
     api_key: str,
@@ -1892,8 +2019,14 @@ def run_turn(
     max_tool_rounds: int = 32,
     *,
     stream: bool | None = None,
+    use_tools: bool = False,
 ) -> str:
     use_stream = _streaming_enabled() if stream is None else stream
+    if use_tools:
+        tool_reply = _run_tool_loop(api_key, model, messages, workspace, base_url, max_tool_rounds)
+        if tool_reply is not None:
+            print(flush=True)
+            return tool_reply
     rounds = 0
     while rounds < max_tool_rounds:
         rounds += 1
@@ -2446,6 +2579,8 @@ def _trim_context_if_needed(history: list[dict], limit: int) -> int:
     system = history[0]
     recent = history[-8:]
     old = history[1 : len(history) - 8]
+    while recent and recent[0].get("role") == "tool":  # never orphan a tool result
+        old.append(recent.pop(0))
     summary_lines = []
     for m in old:
         role = m.get("role", "")
@@ -2608,8 +2743,10 @@ def _print_help(term: str = "") -> None:
         f"  /timestamps on|off          Show timestamps on messages\n"
         f"  /highlight on|off           Syntax-highlight code blocks after response\n"
         f"  /tokens on|off              Show token estimate after each response\n"
-        f"  /cost                       Show session cost estimate\n"
+        f"  /cost                       Show session cost and routing savings\n"
         f"  /cost-on|off                Toggle per-response cost display\n"
+        f"  /route auto|off|cheap <m>   Route lightweight steps to a cheap/local model\n"
+        f"  /extras [enable|disable <x>] Manage optional extras (plugins, google, interact)\n"
         f"  /context-limit [tokens]     Set/show auto-trim threshold (0 to disable)\n"
         f"  /cmd [query]                Command palette — search all commands\n"
         f"  /branch save|load|list|clear  Conversation branching (session-only)\n"
@@ -2720,6 +2857,13 @@ def main() -> None:
     parser.add_argument("--compact", action="store_true", help="Compact mode: smaller MAI banner and shorter header")
     parser.add_argument("--server",  action="store_true", help="Start the gateway server instead of the chat loop")
     parser.add_argument("--port",    type=int, default=8080, metavar="PORT", help="Gateway server port (default: 8080)")
+    parser.add_argument("--setup", action="store_true", help="Re-run the first-run setup (detects local Ollama)")
+    parser.add_argument("--approval-url", dest="approval_url", default=None, metavar="URL",
+                        help="Send file-edit/shell approvals to the web UI of a running `mahanai --server` (e.g. http://127.0.0.1:8080)")
+    parser.add_argument("--host",    default="127.0.0.1", metavar="HOST",
+                        help="Gateway bind address (default: 127.0.0.1; use 0.0.0.0 to expose on your network)")
+    parser.add_argument("--sandbox", choices=["none", "docker"], default=None,
+                        help="Run shell commands in a throw-away Docker container mounted on the current directory")
     parser.add_argument("--type",    default="openai", choices=["openai", "anthropic"], metavar="TYPE",
                         help="Gateway API type: openai (default) or anthropic")
     parser.add_argument("--api-key", dest="cli_api_key", default=None, metavar="KEY",
@@ -2736,6 +2880,18 @@ def main() -> None:
     compact = args.compact
 
     workspace = Path.cwd()
+    if args.approval_url:
+        os.environ["MAHANAI_APPROVAL_URL"] = args.approval_url
+    if args.sandbox:
+        from mahanai import sandbox as _sandbox
+        _sandbox.set_sandbox_mode(args.sandbox)
+    if _sandbox_requested():
+        from mahanai import sandbox as _sandbox
+        try:
+            _sandbox.require_docker()
+        except _sandbox.SandboxError as _sb_err:
+            print(f"{C.ERR}Sandbox error:{C.RST} {_sb_err}", file=sys.stderr)
+            raise SystemExit(2)
     if args.api_mode:
         raise SystemExit(
             _run_api_mode(
@@ -2804,6 +2960,7 @@ def main() -> None:
             nvidia_api_key   = nvidia_api_key,
             codex_token      = load_codex_token(),
             custom_endpoint  = load_custom_endpoint(),
+            host             = args.host,
         ))
         return
 
@@ -2831,6 +2988,7 @@ def main() -> None:
 
     history: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
 
+    _inject_ollama_providers()  # saved Ollama defaults must resolve at startup
     _startup_model_name = load_default_model() or DEFAULT_MODEL
     active_model_idx = _model_index_for_name(_startup_model_name)
     if active_model_idx is None:
@@ -2842,7 +3000,7 @@ def main() -> None:
     highlight_enabled: bool = False
     voice_enabled: bool = False
     vim_mode: bool = False
-    shell_history_inject: bool = False
+    shell_history_inject: bool = False  # noqa: F841
     last_user_input: str | None = None
     last_ai_reply: str | None = None
     _session_id: str = _new_session_id()
@@ -2856,6 +3014,11 @@ def main() -> None:
     _session_input_tokens: int = 0
     _session_output_tokens: int = 0
     _session_cost_usd: float = 0.0
+
+    # Cost-saving model routing (opt-in; see /route)
+    _route_mode: str = _cfg_load_route_mode()
+    _route_stats = _routing.RouteStats()
+    _route_primary_sel: dict[str, Any] | None = None  # set when a turn was routed
 
     # Context window manager
     _context_limit: int = load_context_limit()
@@ -2904,8 +3067,12 @@ def main() -> None:
     print()
     _print_update_notice(_update_thread)
 
-    if not is_onboarding_complete():
-        _run_onboarding_wizard()
+    if args.setup or not is_onboarding_complete():
+        if _run_onboarding_wizard():
+            _inject_ollama_providers()
+            _new_idx = _model_index_for_name(load_default_model() or "")
+            if _new_idx is not None:
+                active_model_idx = _new_idx
     if _env_model_unrecognized:
         print(f"{C.WARN}MAHANAI_MODEL={_env_model!r} not found in model list; using default.{C.RST}\n")
 
@@ -2941,7 +3108,9 @@ def main() -> None:
         # Auto-load .mmd plugins declared in .mahanairc
         for _rc_mmd_path in _rc_config.mmd_plugins:
             _rc_mmd_p = Path(_rc_mmd_path)
-            if _rc_mmd_p.is_file():
+            if not _extras.is_enabled("plugins"):
+                print(f"{C.WARN}  .mahanairc: skipped plugin {_rc_mmd_path!r} (plugins extra is off; /extras enable plugins){C.RST}")
+            elif _rc_mmd_p.is_file():
                 try:
                     _rc_plugin = parse_mmd_file(_rc_mmd_p)
                     _LOADED_PLUGINS[_rc_plugin.name] = _rc_plugin
@@ -3020,6 +3189,25 @@ def main() -> None:
             cmd, rest = _slash_command(user)
             if cmd in {"/exit", "/quit"}:
                 break
+            _gated_extra = _EXTRA_GATED_COMMANDS.get(cmd)
+            if _gated_extra and not _extras.is_enabled(_gated_extra):
+                print(f"{C.WARN}{cmd}{C.RST}\n{_extras.disabled_message(_gated_extra)}\n")
+                continue
+            if cmd == "/extras":
+                _ex_parts = rest.split()
+                if len(_ex_parts) == 2 and _ex_parts[0] in ("enable", "disable"):
+                    try:
+                        (_extras.enable if _ex_parts[0] == "enable" else _extras.disable)(_ex_parts[1])
+                        print(f"{C.OK}Extra '{_ex_parts[1]}' {_ex_parts[0]}d.{C.RST} {C.DIM}(restart to load saved plugins){C.RST}\n")
+                    except ValueError as _ex_err:
+                        print(f"{C.ERR}{_ex_err}{C.RST}\n")
+                else:
+                    print(f"{C.DIM}Optional extras (off by default):{C.RST}")
+                    for _en in _extras.KNOWN_EXTRAS:
+                        _st = f"{C.OK}on{C.RST}" if _extras.is_enabled(_en) else f"{C.DIM}off{C.RST}"
+                        print(f"  {_en:<10} {_st}   {C.DIM}{_extras.KNOWN_EXTRAS[_en]}{C.RST}")
+                    print(f"\n{C.DIM}Usage: /extras enable|disable <plugins|google|interact>{C.RST}\n")
+                continue
             if cmd == "/help":
                 _print_help(rest.strip())
                 continue
@@ -3670,7 +3858,7 @@ def main() -> None:
                 print(_audit_summary)
                 continue
             # Plugin hot-reload: check mtimes before dispatching plugin commands
-            for _pn_hot, _pd_hot in list(load_plugins().items()):
+            for _pn_hot, _pd_hot in (list(load_plugins().items()) if _extras.is_enabled("plugins") else []):
                 _pp_hot = Path(_pd_hot.get("path", ""))
                 if _pp_hot.is_file():
                     _cur_mtime = _pp_hot.stat().st_mtime
@@ -3780,6 +3968,42 @@ def main() -> None:
                     )
                 continue
 
+            if cmd == "/route":
+                from mahanai.config import (
+                    load_route_cheap_model, save_route_cheap_model, save_route_mode,
+                )
+                _rt_parts = rest.split(None, 1)
+                _rt_sub = _rt_parts[0].lower() if _rt_parts else ""
+                if _rt_sub in ("auto", "off"):
+                    if _rt_sub == "auto":
+                        _rt_cheap = _routing.find_cheap_model(AVAILABLE_MODELS, load_route_cheap_model())
+                        if _rt_cheap is None:
+                            print(
+                                f"{C.ERR}No cheap model configured.{C.RST} Add a local model first "
+                                f"({C.OK}/add-ollama{C.RST}) or pick one: {C.OK}/route cheap <model-name>{C.RST}\n"
+                            )
+                            continue
+                    _route_mode = _rt_sub
+                    save_route_mode(_rt_sub)
+                    print(f"{C.OK}Routing {_rt_sub}.{C.RST}\n")
+                elif _rt_sub == "cheap" and len(_rt_parts) == 2:
+                    _rt_name = _rt_parts[1].strip()
+                    if _routing.find_cheap_model(AVAILABLE_MODELS, _rt_name) is None:
+                        print(f"{C.ERR}Unknown model '{_rt_name}'.{C.RST} See /models.\n")
+                    else:
+                        save_route_cheap_model(_rt_name)
+                        print(f"{C.OK}Cheap tier set to {_rt_name}.{C.RST}\n")
+                else:
+                    _rt_cheap = _routing.find_cheap_model(AVAILABLE_MODELS, load_route_cheap_model())
+                    print(
+                        f"{C.DIM}Smart routing:{C.RST} {_route_mode}   "
+                        f"{C.DIM}cheap tier:{C.RST} {_rt_cheap['label'] if _rt_cheap else '(none)'}\n"
+                        f"  /route auto            Send search/summaries/read-only steps to the cheap tier\n"
+                        f"  /route off             Always use the primary model\n"
+                        f"  /route cheap <model>   Choose the cheap/local model (e.g. an Ollama model or Haiku)\n"
+                    )
+                continue
+
             # ── Cost tracker ──────────────────────────────────────────────────
             if cmd == "/cost":
                 _sel_cost = AVAILABLE_MODELS[active_model_idx]
@@ -3793,6 +4017,10 @@ def main() -> None:
                     print(f"  {C.DIM}({_mk}: ${_pr[0]}/1M in, ${_pr[1]}/1M out){C.RST}")
                 else:
                     print(f"  {C.DIM}(no pricing data for {_mk}){C.RST}")
+                print(f"  Routing: {_route_mode}  (toggle with /route auto|off)")
+                if _route_mode == "auto" or _route_stats.routed_calls:
+                    for _rl in _route_stats.summary_lines():
+                        print(_rl)
                 print(f"  Cost display: {'on' if show_cost else 'off'}  (toggle with /cost-on|off)\n")
                 continue
             if cmd == "/cost-on":
@@ -4498,6 +4726,10 @@ def main() -> None:
                     print(f"{C.OK}Interact removed.{C.RST} {C.DIM}Computer-control tools are disabled.{C.RST}\n")
                     continue
 
+                if not _extras.is_enabled("interact"):
+                    print(f"{C.WARN}/interact{C.RST}\n{_extras.disabled_message('interact')}\n")
+                    continue
+
                 ok, msg = _ensure_interact_dependencies()
                 if not ok:
                     print(f"{C.ERR}Interact setup failed:{C.RST} {msg}\n")
@@ -4544,10 +4776,10 @@ def main() -> None:
                     else:
                         _sh_block = "\n".join(f"$ {c}" for c in _sh_cmds)
                         history[0]["content"] += f"\n\n--- Recent Shell History ---\n{_sh_block}\n---"
-                        shell_history_inject = True
+                        shell_history_inject = True  # noqa: F841
                         print(f"{C.OK}Shell history injected into context.{C.RST} {C.DIM}({len(_sh_cmds)} commands){C.RST}\n")
                 elif _sh_sub == "clear":
-                    shell_history_inject = False
+                    shell_history_inject = False  # noqa: F841
                     system_prompt = build_system_prompt(workspace, _mem_texts, rc_extras=_rc_extras, personality=_personality)
                     history[0]["content"] = system_prompt
                     print(f"{C.OK}Shell history removed from context.{C.RST}\n")
@@ -4888,6 +5120,18 @@ def main() -> None:
                 effective_user = f"Relevant context from indexed documents:\n{_ctx}\n\n---\n\n{effective_user}"
 
         selected = AVAILABLE_MODELS[active_model_idx]
+        _route_primary_sel = None
+        if _route_mode == "auto" and not _pending_images and not plan_mode:
+            from mahanai.config import load_route_cheap_model as _load_cheap
+            _cheap_sel = _routing.find_cheap_model(AVAILABLE_MODELS, _load_cheap())
+            if (
+                _cheap_sel is not None
+                and _cheap_sel is not selected
+                and _routing.classify_step(user) == _routing.LIGHT
+            ):
+                _route_primary_sel = selected
+                selected = _cheap_sel
+                print(f"{C.DIM}↳ routed to {selected['label']} (light step; /route off to disable){C.RST}")
         is_haiku = selected.get("claude_model") == "claude-haiku-4-5-20251001"
         effort_instr = "" if is_haiku else _EFFORT_INSTRUCTIONS.get(current_effort, "")
         codex_effort = _EFFORT_CODEX.get(current_effort, "medium")
@@ -4904,6 +5148,14 @@ def main() -> None:
             _session_output_tokens += _out_tok
             _model_key = selected.get("claude_model") or selected.get("name", "")
             _pricing = _MODEL_PRICING.get(_model_key)
+            if _route_primary_sel is not None:
+                _route_stats.record_routed(
+                    _in_tok, _out_tok,
+                    _routing.pricing_for(_route_primary_sel, _MODEL_PRICING),
+                    _routing.pricing_for(selected, _MODEL_PRICING),
+                )
+            else:
+                _route_stats.record_primary()
             if _pricing:
                 _turn_cost = (_in_tok * _pricing[0] + _out_tok * _pricing[1]) / 1_000_000
                 _session_cost_usd += _turn_cost
@@ -5030,6 +5282,7 @@ def main() -> None:
                     history,
                     workspace,
                     selected["ollama_url"],
+                    use_tools=True,
                 )
             except (httpx.HTTPStatusError, httpx.RequestError) as e:
                 print()
@@ -5058,6 +5311,7 @@ def main() -> None:
                     history,
                     workspace,
                     custom_cfg["url"],
+                    use_tools=True,
                 )
             except (httpx.HTTPStatusError, httpx.RequestError) as e:
                 print()

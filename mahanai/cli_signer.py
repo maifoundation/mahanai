@@ -188,7 +188,7 @@ def manage_key(action: str, path: Optional[str] = None) -> int:
             print(f"⚠️  Key already exists: {key_path}")
             return 0
         
-        key = signer._load_or_create_key()
+        signer._load_or_create_key()
         print(f"✅ Key created: {key_path}")
         print(f"   Size: 256-bit (32 bytes)")
         print(f"   Permissions: 0600 (read/write by owner only)")

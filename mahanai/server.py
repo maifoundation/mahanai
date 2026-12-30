@@ -7,14 +7,19 @@ them as either an OpenAI-compatible or Anthropic-compatible API.
 from __future__ import annotations
 
 import json
+import logging
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
-# Path to the custom web UI file (next to this package)
-_WEBUI_PATH = Path(__file__).parent.parent / "webui.html"
+from mahanai.approvals import ApprovalQueue
+
+logger = logging.getLogger("mahanai.server")
+
+# Web UI shipped inside the package (declared as package-data in pyproject.toml)
+_WEBUI_PATH = Path(__file__).parent / "webui.html"
 try:
     _WEBUI_HTML_BYTES = _WEBUI_PATH.read_bytes()
 except OSError:
@@ -106,6 +111,8 @@ class ServerConfig:
         nvidia_api_key: str | None,
         codex_token: dict | None,
         custom_endpoint: dict | None,
+        host: str = "127.0.0.1",
+        approvals: "ApprovalQueue | None" = None,
     ):
         self.server_type      = server_type
         self.port             = port
@@ -115,6 +122,8 @@ class ServerConfig:
         self.nvidia_api_key   = nvidia_api_key
         self.codex_token      = codex_token
         self.custom_endpoint  = custom_endpoint
+        self.host             = host
+        self.approvals        = approvals if approvals is not None else ApprovalQueue()
 
 
 # ── Format converters ─────────────────────────────────────────────────────────
@@ -210,10 +219,29 @@ def _oai_resp_to_anth(oai: dict, model: str) -> dict:
 
 # ── HTTP handler factory ──────────────────────────────────────────────────────
 
+_DEMO_OLD = """def total(items):
+    t = 0
+    for i in items:
+        t = t + i["price"] * i["qty"]
+    return t
+"""
+_DEMO_NEW = """def total(items, tax_rate=0.0):
+    subtotal = sum(i["price"] * i["qty"] for i in items)
+    return round(subtotal * (1 + tax_rate), 2)
+"""
+
+
+def _seed_demo_approvals(q: ApprovalQueue) -> list[str]:
+    """Two sample proposals so the approval UI can be demoed without a model."""
+    return [
+        q.submit("file_edit", path="shop/cart.py", old=_DEMO_OLD, new=_DEMO_NEW),
+        q.submit("shell", command="python -m pytest -q tests/test_cart.py", cwd="~/projects/shop"),
+    ]
+
+
 def _make_handler(cfg: ServerConfig) -> type:
 
     import secrets
-    from loguru import logger
 
     class Handler(BaseHTTPRequestHandler):
         _rate_limits = {}
@@ -223,20 +251,20 @@ def _make_handler(cfg: ServerConfig) -> type:
 
         # ── Auth ──────────────────────────────────────────────────────────────
 
-        def _check_auth(self) -> bool:
+        def _check_auth(self, rate_limit: bool = True) -> bool:
             # Rate limiting check
             client_ip = self.client_address[0]
             now = time.time()
             last_request = Handler._rate_limits.get(client_ip, 0)
-            if now - last_request < 0.1:  # Limit to 10 requests per second
+            if rate_limit and now - last_request < 0.1:  # Limit to 10 requests per second
                 logger.warning(f"Rate limit exceeded for {client_ip}")
                 self._json(429, {"error": {"message": "Too many requests", "type": "rate_limit_error"}})
                 return False
-            Handler._rate_limits[client_ip] = now
+            if rate_limit:
+                Handler._rate_limits[client_ip] = now
 
             if not cfg.gateway_key:
                 return True  # open access
-            import secrets
             auth  = self.headers.get("Authorization", "")
             token = auth[7:].strip() if auth.startswith("Bearer ") else ""
             return secrets.compare_digest(token, cfg.gateway_key)
@@ -263,6 +291,9 @@ def _make_handler(cfg: ServerConfig) -> type:
             if clean in ("", "/", "/ui"):
                 self._serve_web_ui()
                 return
+            if clean.startswith("/api/approvals"):
+                self._handle_approvals("GET", clean)
+                return
             if not self._check_auth():
                 self._auth_error()
                 return
@@ -272,6 +303,9 @@ def _make_handler(cfg: ServerConfig) -> type:
                 self._json(404, {"error": {"message": "Not found", "type": "invalid_request_error"}})
 
         def do_POST(self) -> None:
+            if self.path.split("?")[0].rstrip("/").startswith("/api/approvals"):
+                self._handle_approvals("POST", self.path.split("?")[0].rstrip("/"))
+                return
             if not self._check_auth():
                 self._auth_error()
                 return
@@ -287,13 +321,88 @@ def _make_handler(cfg: ServerConfig) -> type:
                 else:
                     self._json(404, {"error": {"type": "not_found_error", "message": f"Unknown endpoint: {self.path}"}})
 
+        # ── /api/approvals (web-UI action approval) ───────────────────────────
+
+        def _approvals_origin_ok(self) -> bool:
+            """Block cross-site and DNS-rebinding requests against the approval API.
+
+            The gateway sends permissive CORS headers for the OpenAI/Anthropic API,
+            but approvals gate real file/shell actions, so they must only be
+            driven from the page this server itself serves.
+            """
+            host = self.headers.get("Host", "")
+            origin = self.headers.get("Origin")
+            hostname = host.rsplit(":", 1)[0].strip("[]") if host else ""
+            if cfg.host in ("127.0.0.1", "localhost", "::1") and hostname not in ("127.0.0.1", "localhost", "::1"):
+                return False
+            if origin is not None and origin not in (f"http://{host}", f"https://{host}"):
+                return False
+            return True
+
+        def _approvals_json(self, status: int, body: Any) -> None:
+            data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)  # no CORS headers on purpose
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _handle_approvals(self, method: str, path: str) -> None:
+            if not self._approvals_origin_ok():
+                self._approvals_json(403, {"error": "cross-origin request refused"})
+                return
+            if not self._check_auth(rate_limit=False):
+                self._approvals_json(401, {"error": "invalid or missing API key"})
+                return
+            q = cfg.approvals
+            parts = [p for p in path.split("/") if p][2:]  # after "api", "approvals"
+            query = self.path.partition("?")[2]
+            try:
+                if method == "GET" and not parts:
+                    self._approvals_json(200, q.list())
+                elif method == "GET" and len(parts) == 1:
+                    wait = 0.0
+                    for kv in query.split("&"):
+                        if kv.startswith("wait="):
+                            wait = min(max(float(kv[5:] or 0), 0.0), 30.0)
+                    if wait:
+                        q.wait(parts[0], wait)
+                    item = q.get(parts[0])
+                    if item is None:
+                        self._approvals_json(404, {"error": "unknown approval id"})
+                    else:
+                        self._approvals_json(200, item)
+                elif method == "POST" and not parts:
+                    b = self._read_body()
+                    item_id = q.submit(
+                        str(b.get("kind", "")), title=str(b.get("title", "")), path=str(b.get("path", "")),
+                        old=str(b.get("old", "")), new=str(b.get("new", "")),
+                        command=str(b.get("command", "")), cwd=str(b.get("cwd", "")),
+                    )
+                    self._approvals_json(200, {"id": item_id})
+                elif method == "POST" and parts == ["demo"]:
+                    self._approvals_json(200, {"ids": _seed_demo_approvals(q)})
+                elif method == "POST" and len(parts) == 2 and parts[1] == "decision":
+                    b = self._read_body()
+                    decision = str(b.get("decision", "")).lower()
+                    if decision not in ("approve", "deny"):
+                        self._approvals_json(400, {"error": "decision must be 'approve' or 'deny'"})
+                    elif q.decide(parts[0], decision == "approve", str(b.get("note", ""))):
+                        self._approvals_json(200, {"ok": True})
+                    else:
+                        self._approvals_json(409, {"error": "unknown or already decided"})
+                else:
+                    self._approvals_json(404, {"error": "not found"})
+            except ValueError as e:
+                self._approvals_json(400, {"error": str(e)})
+
         # ── /v1/models ────────────────────────────────────────────────────────
 
         def _handle_models(self) -> None:
             if cfg.server_type == "openai":
                 self._json(200, {"object": "list", "data": _openai_model_data(cfg.custom_endpoint)})
             else:
-                created = int(time.time())
                 data_anth = [
                     {
                         "id":           mid,
@@ -848,7 +957,7 @@ class _QuietHTTPServer(HTTPServer):
 def run_server(cfg: ServerConfig) -> None:
     """Start the gateway and block until Ctrl+C."""
     Handler = _make_handler(cfg)
-    httpd   = _QuietHTTPServer(("0.0.0.0", cfg.port), Handler)
+    httpd   = _QuietHTTPServer((cfg.host, cfg.port), Handler)
 
     type_label   = "Anthropic" if cfg.server_type == "anthropic" else "OpenAI"
     chat_path    = "/v1/messages" if cfg.server_type == "anthropic" else "/v1/chat/completions"
@@ -860,6 +969,9 @@ def run_server(cfg: ServerConfig) -> None:
     print(f"  {C.DIM}Web UI   :{C.RST}  {C.OK}{local}/{C.RST}  {C.DIM}(open in browser){C.RST}")
     print(f"  {C.DIM}Chat     :{C.RST}  {local}{chat_path}")
     print(f"  {C.DIM}Models   :{C.RST}  {local}/v1/models")
+    print(f"  {C.DIM}Approvals:{C.RST}  {local}/  {C.DIM}(agent: mahanai --approval-url {local}){C.RST}")
+    if cfg.host not in ("127.0.0.1", "localhost", "::1"):
+        print(f"  {C.WARN}Bound to {cfg.host}: reachable from your network. Set --api-key.{C.RST}")
     print()
 
     # Print available providers

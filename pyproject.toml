@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mahanai"
-version = "10.0.2"
-description = "MahanAI: terminal AI agent for NVIDIA NIM, Claude, Codex, tools, streaming, /api-key, safety prompts."
+version = "10.1.0"
+description = "MahanAI: a terminal coding agent that switches between local/free and paid models (Ollama, NVIDIA NIM, Claude, Codex, OpenAI-compatible) with cost-saving routing and a local gateway."
 readme = "README.md"
 
 license = "MIT"
@@ -23,15 +23,29 @@ classifiers = [
 ]
 dependencies = [
   "openai>=1.40.0",
-"python-dotenv>=1.0.0",
+  "python-dotenv>=1.0.0",
   "colorama>=0.4.6",
   "httpx>=0.27.0",
-  "Pillow>=9.4.0",
   "prompt-toolkit>=3.0.0",
   "rich>=13.0.0",
-  "fastapi>=0.110",
-  "uvicorn>=0.29",
 ]
+
+# The default install is the lean core coding agent. Everything below is opt-in.
+[project.optional-dependencies]
+# Clipboard image paste (/paste-image)
+images = ["Pillow>=9.4.0"]
+# Gemini/Antigravity model bridge
+bridge = ["fastapi>=0.110", "uvicorn>=0.29", "pydantic>=2"]
+# /interact computer control (screenshots, mouse, keyboard). High privilege.
+interact = ["pyautogui>=0.9.54", "Pillow>=9.4.0"]
+# 28-tool Google Workspace OAuth integration (/google-ecosystem). Off until
+# enabled with `/extras enable google`. No third-party deps beyond core.
+google = []
+# .mmd/.mai plugin store and loader (python-intercept, pytknwd, /store, /plugin-*).
+# Off until enabled with `/extras enable plugins`. No third-party deps beyond core.
+plugins = []
+all = ["mahanai[images,bridge,interact,google,plugins]"]
+dev = ["pytest>=8", "ruff>=0.6", "bandit>=1.7", "pip-audit>=2.7", "build", "twine", "Pillow>=9.4.0"]
 
 [project.scripts]
 mahanai = "mahanai.agent:main"
@@ -40,3 +54,29 @@ mahanai-signer = "mahanai.cli_signer:main"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["mahanai*"]
+
+[tool.setuptools.package-data]
+mahanai = ["webui.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 140
+target-version = "py310"
+extend-exclude = ["build", "dist", "scripts"]
+
+[tool.ruff.lint]
+# Correctness-focused gate (real bugs: undefined names, syntax, bad comparisons).
+# The legacy codebase is not yet style-clean; broaden this list incrementally.
+select = ["E9", "F63", "F7", "F82", "F401", "F811", "F841", "B006", "B008"]
+ignore = []
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["F401", "F841"]
+
+[tool.bandit]
+exclude_dirs = ["tests", "scripts", "build", "dist"]
+# B602/B605: running user-approved shell commands is the product's core function;
+# it is gated by approval prompts (see SECURITY.md), not by avoiding the shell.
+skips = ["B602", "B605"]

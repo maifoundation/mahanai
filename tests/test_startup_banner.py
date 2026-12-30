@@ -6,7 +6,9 @@ from unittest.mock import patch
 
 from rich.console import Console
 
-from mahanai import agent
+from mahanai import __version__, agent
+
+_VERSION = f"Endgame ({__version__})"
 
 
 class StartupBannerTests(unittest.TestCase):
@@ -20,7 +22,7 @@ class StartupBannerTests(unittest.TestCase):
     def test_full_banner_only_keeps_version_and_model_metadata(self) -> None:
         output = self._render_banner(compact=False)
 
-        self.assertIn("Max 3.0", output)
+        self.assertIn(_VERSION, output)
         self.assertIn("Claude Sonnet 4.6", output)
         self.assertNotIn("/api-key", output)
         self.assertNotIn("Replies stream", output)
@@ -31,14 +33,14 @@ class StartupBannerTests(unittest.TestCase):
 
         self.assertEqual(64, len(line))
         self.assertEqual(
-            "Max 3.0" + (" " * 19) + "|" + (" " * 20) + "Claude Sonnet 4.6",
+            _VERSION + (" " * 15) + "|" + (" " * 15) + "Claude Sonnet 4.6",
             line,
         )
 
     def test_compact_banner_only_keeps_version_and_model_metadata(self) -> None:
         output = self._render_banner(compact=True)
 
-        self.assertIn("Max 3.0", output)
+        self.assertIn(_VERSION, output)
         self.assertIn("Claude Sonnet 4.6", output)
         self.assertNotIn("/help", output)
 
@@ -53,7 +55,7 @@ class StartupBannerTests(unittest.TestCase):
             agent.print_startup_banner("Claude Sonnet 4.6", compact=False)
 
         lines = output.getvalue().splitlines()
-        metadata_index = next(i for i, line in enumerate(lines) if "Max 3.0" in line)
+        metadata_index = next(i for i, line in enumerate(lines) if _VERSION in line)
         self.assertEqual(warning, lines[metadata_index + 1])
 
 

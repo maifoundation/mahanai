@@ -18,7 +18,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-APP_HOST = os.getenv("AGY_HOST", "0.0.0.0")
+APP_HOST = os.getenv("AGY_HOST", "127.0.0.1")
 APP_PORT = int(os.getenv("AGY_PORT", "3232"))
 
 DEFAULT_MODEL = "gemini-helium"
